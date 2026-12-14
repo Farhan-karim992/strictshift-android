@@ -160,6 +160,34 @@ class HydrationPlanTest {
     }
 
     @Test
+    fun newlyAssignedTaskStartsAfterPrepBufferInsteadOfImmediately() {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 14)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 30)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val baseNow = cal.timeInMillis
+        val settings = SchedulerSettings(
+            shiftModeEnabled = true,
+            shiftStartMinutes = 8 * 60,
+            shiftDurationHours = 8
+        )
+        val raw = listOf(
+            TaskItem(id = 1L, title = "Write report", bucket = "TODAY", estMinutes = 15)
+        )
+        val slotted = assignBossTimeSlots(
+            raw,
+            settings,
+            nowMs = baseNow,
+            considerateBreaks = true
+        )
+        val delayMs = slotted[0].slotStartAtMs - baseNow
+        assertTrue("Expected >= 5m prep buffer, got ${delayMs}ms", delayMs >= 5 * 60_000L)
+        assertEquals(slotted[0].slotStartAtMs + 15 * 60_000L, slotted[0].deadlineAtMs)
+    }
+
+    @Test
     fun eightHourMorningShiftSchedulesWithinEightToFourWindowAndNextDayAfterHours() {
         val calEvening = java.util.Calendar.getInstance().apply {
             set(java.util.Calendar.HOUR_OF_DAY, 21)

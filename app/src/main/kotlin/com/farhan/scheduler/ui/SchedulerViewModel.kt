@@ -222,30 +222,53 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(brownNoiseOn = on, toastMessage = if (on) "Brown noise on" else "Brown noise off") }
     }
 
+    private fun activateSlotNowIfUpcoming(
+        tasks: List<TaskItem>,
+        task: TaskItem,
+        now: Long,
+        minWindowMinutes: Int = 5
+    ): List<TaskItem> {
+        if (task.slotStartAtMs <= now) return tasks
+        val ctx = getApplication<Application>()
+        val durMs = maxOf(task.estMinutes.coerceIn(5, 180), minWindowMinutes) * 60_000L
+        val updated = tasks.map {
+            if (it.id == task.id) it.copy(slotStartAtMs = now, deadlineAtMs = now + durMs) else it
+        }
+        store.saveTasks(updated)
+        ReminderScheduler.scheduleBossDeadlineAlarms(ctx, updated)
+        return updated
+    }
+
     fun toggleTimer() {
         val cur = _ui.value
         val act = cur.tasks.firstOrNull { it.isActive && !it.isDone } ?: return
         val ctx = getApplication<Application>()
         val nextRun = !cur.timerRunning
         store.setTimerRunning(nextRun)
-        if (nextRun) {
+        val latestTasks = if (nextRun) {
+            val synced = activateSlotNowIfUpcoming(cur.tasks, act, System.currentTimeMillis())
             ReminderScheduler.scheduleFocusTimerAlarms(ctx, act.title, cur.timerRemainingSec.coerceAtLeast(10))
             ReminderScheduler.cancelMissedTaskNudge(ctx)
+            synced
         } else {
             ReminderScheduler.cancelFocusTimerAlarms(ctx)
             ReminderScheduler.scheduleMissedTaskNudge(ctx, act.title, 5)
+            cur.tasks
         }
-        _ui.update { it.copy(timerRunning = nextRun, lastBossAngryNote = if (nextRun) null else it.lastBossAngryNote) }
+        _ui.update { it.copy(tasks = latestTasks, timerRunning = nextRun, lastBossAngryNote = if (nextRun) null else it.lastBossAngryNote) }
     }
 
     fun startFiveMinSprint() {
-        val act = _ui.value.tasks.firstOrNull { it.isActive && !it.isDone } ?: return
+        val cur = _ui.value
+        val act = cur.tasks.firstOrNull { it.isActive && !it.isDone } ?: return
         val ctx = getApplication<Application>()
         store.setTimerRunning(true)
+        val latestTasks = activateSlotNowIfUpcoming(cur.tasks, act, System.currentTimeMillis(), minWindowMinutes = 5)
         ReminderScheduler.scheduleFocusTimerAlarms(ctx, act.title, 300)
         ReminderScheduler.cancelMissedTaskNudge(ctx)
         _ui.update {
             it.copy(
+                tasks = latestTasks,
                 timerTotalSec = 300,
                 timerRemainingSec = 300,
                 timerRunning = true,
@@ -400,22 +423,31 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         val combined = _ui.value.tasks + added
+        val now = System.currentTimeMillis()
         val runningId = if (_ui.value.timerRunning) _ui.value.timerTaskId else null
+        val startedOpenId = _ui.value.tasks.firstOrNull {
+            it.bucket == "TODAY" && !it.isDone && it.isActive && it.slotStartAtMs in 1L..now && it.deadlineAtMs > now
+        }?.id
         val slotted = assignBossTimeSlots(
             combined,
             _ui.value.settings,
+            nowMs = now,
             shuffleOrder = titles.size > 1,
-            preserveActiveId = runningId
+            preserveActiveId = runningId ?: startedOpenId
         )
         store.saveTasks(slotted)
         val ctx = getApplication<Application>()
         ReminderScheduler.scheduleBossDeadlineAlarms(ctx, slotted)
         slotted.firstOrNull { it.bucket == "TODAY" && !it.isDone }?.let { first ->
-            ReminderScheduler.scheduleMissedTaskNudge(ctx, first.title, 5)
+            val waitMin = ((first.slotStartAtMs - now).coerceAtLeast(0L) / 60_000L).toInt()
+            ReminderScheduler.scheduleMissedTaskNudge(ctx, first.title, waitMin + 5)
         }
         val active = slotted.firstOrNull { it.isActive && !it.isDone }
         val activeTotal = ((active?.estMinutes ?: 15) * 60).coerceAtLeast(60)
         val activeRem = (activeTotal - (active?.elapsedSeconds ?: 0)).coerceAtLeast(60)
+        val startClock = active?.takeIf { it.slotStartAtMs > now }?.let {
+            formatClock(it.slotStartAtMs, _ui.value.use24Hour)
+        }
         _ui.update { cur ->
             val keepRunning = cur.timerRunning && cur.timerTaskId == active?.id
             cur.copy(
@@ -423,10 +455,11 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
                 timerTaskId = active?.id,
                 timerTotalSec = if (keepRunning) cur.timerTotalSec else activeTotal,
                 timerRemainingSec = if (keepRunning) cur.timerRemainingSec else activeRem,
-                toastMessage = if (titles.size == 1) {
-                    "Boss assigned time slot!"
-                } else {
-                    "Boss assigned ${titles.size} sequential slots!"
+                toastMessage = when {
+                    titles.size == 1 && startClock != null -> "Boss scheduled it for $startClock (5m prep)!"
+                    titles.size == 1 -> "Boss assigned time slot!"
+                    startClock != null -> "Boss assigned ${titles.size} slots starting at $startClock!"
+                    else -> "Boss assigned ${titles.size} sequential slots!"
                 }
             )
         }

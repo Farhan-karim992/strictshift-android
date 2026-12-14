@@ -273,7 +273,7 @@ private fun mealWindowEndIfOverlaps(
 }
 
 fun formatShiftHeader(settings: SchedulerSettings, nowMs: Long = System.currentTimeMillis(), use24Hour: Boolean = false): String {
-    if (!settings.shiftModeEnabled) return "Flexible mode: starts from current time"
+    if (!settings.shiftModeEnabled) return "Flexible mode: assigns slots after 5m prep"
     val cal = Calendar.getInstance().apply {
         timeInMillis = nowMs
         set(Calendar.HOUR_OF_DAY, (settings.shiftStartMinutes / 60).coerceIn(0, 23))
@@ -298,6 +298,7 @@ fun assignBossTimeSlots(
     preserveActiveId: Long? = null,
     considerateBreaks: Boolean = true,
     keepSameDay: Boolean = false,
+    prepLeadMinutes: Int = 5,
     random: Random = Random.Default
 ): List<TaskItem> {
     val openToday = tasks.filter { !it.isDone && it.bucket == "TODAY" }
@@ -345,10 +346,20 @@ fun assignBossTimeSlots(
     var activeShiftEndMs = activeShiftStartMs + shiftSpanMs
 
     val morningWarmupMin = if (useJobShift && !keepSameDay) random.nextInt(5, 16) else 0
-    var cursorMs = if (useJobShift) {
-        maxOf(nowMs, activeShiftStartMs + morningWarmupMin * 60_000L)
+    val nextCleanMinMs = if (nowMs > dayBase.timeInMillis) dayBase.timeInMillis + 60_000L else dayBase.timeInMillis
+    val leadMin = if (keepSameDay || preserveActiveId != null) 0 else prepLeadMinutes.coerceAtLeast(0)
+    val earliestStartMs = if (leadMin > 0) {
+        maxOf(nowMs, nextCleanMinMs + leadMin * 60_000L)
     } else {
         nowMs
+    }
+    val pinnedFirst = preserveActiveId?.let { id -> orderedToday.firstOrNull { it.id == id } }
+    var cursorMs = when {
+        pinnedFirst != null && pinnedFirst.slotStartAtMs in 1L..nowMs && pinnedFirst.deadlineAtMs > nowMs -> {
+            pinnedFirst.slotStartAtMs
+        }
+        useJobShift -> maxOf(earliestStartMs, activeShiftStartMs + morningWarmupMin * 60_000L)
+        else -> earliestStartMs
     }
 
     val endOfSameDayMs = (dayBase.clone() as Calendar).apply {

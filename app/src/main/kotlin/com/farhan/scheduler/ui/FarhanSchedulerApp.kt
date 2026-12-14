@@ -371,7 +371,11 @@ private fun NowScreen(state: SchedulerUiState, vm: SchedulerViewModel) {
                 color = bossAccent.copy(alpha = 0.18f)
             ) {
                 Text(
-                    text = if (boss.urgency == BossUrgency.OVERDUE) "🚨 ${boss.badgeText}" else "⏰ DEADLINE · ${boss.badgeText}",
+                    text = when {
+                        boss.urgency == BossUrgency.OVERDUE -> "🚨 ${boss.badgeText}"
+                        active.slotStartAtMs > state.nowMs -> "⏳ STARTS SOON · ${boss.badgeText}"
+                        else -> "⏰ DEADLINE · ${boss.badgeText}"
+                    },
                     color = bossAccent,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.ExtraBold,
