@@ -1,0 +1,317 @@
+package com.farhan.scheduler
+
+import com.farhan.scheduler.data.BossUrgency
+import com.farhan.scheduler.data.Climate
+import com.farhan.scheduler.data.SchedulerSettings
+import com.farhan.scheduler.data.TaskItem
+import com.farhan.scheduler.data.WeeklyScheduleParser
+import com.farhan.scheduler.data.assignBossTimeSlots
+import com.farhan.scheduler.data.computeBossStatus
+import com.farhan.scheduler.data.computeDeadlineMs
+import com.farhan.scheduler.data.computeHydrationPlan
+import com.farhan.scheduler.data.defaultTinySteps
+import com.farhan.scheduler.data.formatClock
+import com.farhan.scheduler.data.isSameDay
+import com.farhan.scheduler.data.parseBatchTaskLines
+import com.farhan.scheduler.data.pickBossRoast
+import com.farhan.scheduler.data.rescheduleMissedTaskIntoAvailableSlot
+import com.farhan.scheduler.data.sortTasksByUrgency
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HydrationPlanTest {
+    @Test
+    fun scienceHydrationPlanCalculatesMlGlassesAndSafeInterval() {
+        val plan = computeHydrationPlan(
+            SchedulerSettings(
+                wakeMinutes = 8 * 60,
+                sleepMinutes = 23 * 60,
+                weightKg = 75,
+                activityMin = 60,
+                climate = Climate.HOT
+            )
+        )
+        assertEquals(2400, plan.baseMl)
+        assertEquals(700, plan.activityMl)
+        assertEquals(650, plan.climateMl)
+        assertEquals(3750, plan.totalMl)
+        assertEquals(15, plan.glasses)
+        assertTrue(plan.intervalMin in 35..75)
+    }
+
+    @Test
+    fun tinyStepsBreaksTaskIntoThreeStarterMicroSteps() {
+        val steps = defaultTinySteps("Pay internet bill")
+        assertEquals(3, steps.size)
+        assertTrue(steps.all { !it.done })
+    }
+
+    @Test
+    fun bossUrgencyEscalatesAcrossCriticalAndOverdueDeadlines() {
+        val now = 1_700_000_000_000L
+        val criticalTask = TaskItem(
+            id = 1L,
+            title = "Send client quote",
+            deadlineAtMs = now + 4L * 60_000L
+        )
+        val overdueTask = TaskItem(
+            id = 2L,
+            title = "Pay electric bill",
+            deadlineAtMs = now - 5L * 60_000L
+        )
+
+        val critStatus = computeBossStatus(criticalTask, now)
+        val overStatus = computeBossStatus(overdueTask, now)
+
+        assertEquals(BossUrgency.CRITICAL, critStatus.urgency)
+        assertTrue(critStatus.badgeText.startsWith("FINAL"))
+        assertEquals(BossUrgency.OVERDUE, overStatus.urgency)
+        assertTrue(overStatus.badgeText.startsWith("OVERDUE"))
+    }
+
+    @Test
+    fun sortTasksByUrgencyPlacesSoonestDeadlineFirstAfterActive() {
+        val now = 1_700_000_000_000L
+        val late = TaskItem(id = 1L, title = "Later task", bucket = "TODAY", deadlineAtMs = now + 90L * 60_000L)
+        val urgent = TaskItem(id = 2L, title = "Urgent task", bucket = "TODAY", deadlineAtMs = now + 15L * 60_000L)
+        val dlMs = computeDeadlineMs(30, 23 * 60, now)
+        assertEquals(now + 30L * 60_000L, dlMs)
+
+        val sorted = sortTasksByUrgency(listOf(late, urgent))
+        assertEquals(2L, sorted.first().id)
+    }
+
+    @Test
+    fun formatClockFollows12HourAnd24HourPreference() {
+        val sample = 1_700_000_000_000L
+        val t12 = formatClock(sample, use24Hour = false)
+        val t24 = formatClock(sample, use24Hour = true)
+        assertTrue(t12.contains("AM", ignoreCase = true) || t12.contains("PM", ignoreCase = true))
+        assertTrue(t24.length == 5 && t24[2] == ':')
+    }
+
+    @Test
+    fun bossSchedulerAssignsNonOverlappingTimeSlotsWithBuffer() {
+        val batch = parseBatchTaskLines("Pay bill\nReply client; Walk 15m")
+        assertEquals(listOf("Pay bill", "Reply client", "Walk 15m"), batch)
+
+        val cal = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 14)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val baseNow = cal.timeInMillis
+        val settings = SchedulerSettings(wakeMinutes = 8 * 60, sleepMinutes = 23 * 60)
+        val raw = listOf(
+            TaskItem(id = 1L, title = "Task A", bucket = "TODAY", estMinutes = 15),
+            TaskItem(id = 2L, title = "Task B", bucket = "TODAY", estMinutes = 25),
+            TaskItem(id = 3L, title = "Task C", bucket = "TODAY", estMinutes = 15)
+        )
+        val slotted = assignBossTimeSlots(
+            raw,
+            settings,
+            nowMs = baseNow,
+            considerateBreaks = false
+        )
+        assertTrue(slotted[0].isActive)
+        assertEquals(baseNow, slotted[0].slotStartAtMs)
+        assertEquals(baseNow + 15 * 60_000L, slotted[0].deadlineAtMs)
+        assertEquals(baseNow + 20 * 60_000L, slotted[1].slotStartAtMs)
+        assertEquals(baseNow + 45 * 60_000L, slotted[1].deadlineAtMs)
+        assertEquals(baseNow + 50 * 60_000L, slotted[2].slotStartAtMs)
+        assertEquals(baseNow + 65 * 60_000L, slotted[2].deadlineAtMs)
+    }
+
+    @Test
+    fun considerateBossAddsHealthyBreaksAndMixesTasksRandomly() {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 10)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val baseNow = cal.timeInMillis
+        val settings = SchedulerSettings(
+            wakeMinutes = 8 * 60,
+            sleepMinutes = 23 * 60,
+            shiftModeEnabled = false
+        )
+        val raw = listOf(
+            TaskItem(id = 1L, title = "Deep Work A", bucket = "TODAY", estMinutes = 45),
+            TaskItem(id = 2L, title = "Deep Work B", bucket = "TODAY", estMinutes = 45),
+            TaskItem(id = 3L, title = "Quick Reply", bucket = "TODAY", estMinutes = 10)
+        )
+        val slotted = assignBossTimeSlots(
+            raw,
+            settings,
+            nowMs = baseNow,
+            shuffleOrder = true,
+            considerateBreaks = true,
+            random = kotlin.random.Random(42)
+        )
+        // Mixed order places light task first, then heavy
+        assertEquals("Quick Reply", slotted[0].title)
+        assertTrue(slotted[1].estMinutes == 45)
+        // After 45m deep work, boss forces a 14-20m recharge break before the 3rd slot
+        assertTrue(slotted[2].breakBeforeMin in 14..20)
+        assertTrue(slotted[2].breakReason.contains("Recharge"))
+    }
+
+    @Test
+    fun eightHourMorningShiftSchedulesWithinEightToFourWindowAndNextDayAfterHours() {
+        val calEvening = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 21)
+            set(java.util.Calendar.MINUTE, 10)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val eveningMs = calEvening.timeInMillis
+        val settings = SchedulerSettings(
+            shiftModeEnabled = true,
+            shiftStartMinutes = 8 * 60,
+            shiftDurationHours = 8
+        )
+        val tasks = listOf(
+            TaskItem(id = 1L, title = "Morning Standup", bucket = "TODAY", estMinutes = 15),
+            TaskItem(id = 2L, title = "Client Proposal", bucket = "TODAY", estMinutes = 45)
+        )
+        val slotted = assignBossTimeSlots(
+            tasks,
+            settings,
+            nowMs = eveningMs,
+            considerateBreaks = true,
+            random = kotlin.random.Random(7)
+        )
+
+        val slot1Cal = java.util.Calendar.getInstance().apply { timeInMillis = slotted[0].slotStartAtMs }
+        val dayDiff = slot1Cal.get(java.util.Calendar.DAY_OF_YEAR) - calEvening.get(java.util.Calendar.DAY_OF_YEAR)
+        assertTrue(dayDiff == 1 || dayDiff < 0)
+        assertEquals(8, slot1Cal.get(java.util.Calendar.HOUR_OF_DAY))
+        assertTrue(slot1Cal.get(java.util.Calendar.MINUTE) in 5..15)
+        assertTrue(slotted[1].slotStartAtMs > slotted[0].deadlineAtMs)
+        val header = com.farhan.scheduler.data.formatShiftHeader(settings, eveningMs, use24Hour = false)
+        assertTrue(header.equals("Tomorrow 8h shift: 8:00 AM – 4:00 PM", ignoreCase = true))
+    }
+
+    @Test
+    fun harshBossRoastsEscalateAndRotateInsultsAcrossStrikes() {
+        val idle1 = pickBossRoast("Pay rent", overdueMin = 0, dueClock = "9:00 PM", strikeCount = 1, useHarsh = true)
+        val idle2 = pickBossRoast("Pay rent", overdueMin = 0, dueClock = "9:00 PM", strikeCount = 2, useHarsh = true)
+        assertTrue(idle1.headline != idle2.headline)
+        assertTrue(idle1.body.contains("Pay rent"))
+
+        val r1 = pickBossRoast("Pay rent", overdueMin = 2, dueClock = "9:00 PM", strikeCount = 1, useHarsh = true)
+        val r2 = pickBossRoast("Pay rent", overdueMin = 8, dueClock = "9:00 PM", strikeCount = 2, useHarsh = true)
+        val r3 = pickBossRoast("Pay rent", overdueMin = 18, dueClock = "9:00 PM", strikeCount = 3, useHarsh = true)
+        assertTrue(r1.body.contains("Pay rent"))
+        assertTrue(r2.headline != r1.headline || r2.body != r1.body)
+        assertTrue(r3.headline.contains("18m") || r3.headline.contains("Pay rent"))
+    }
+
+    @Test
+    fun missedMorningSlotMakesBossAngryAndReschedulesIntoNextOpenSlot() {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 8)
+            set(java.util.Calendar.MINUTE, 35)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val at835Am = cal.timeInMillis
+        val slot1Start = at835Am - 35 * 60_000L // 8:00 AM
+        val slot1End = at835Am - 5 * 60_000L    // 8:30 AM (missed!)
+
+        val settings = SchedulerSettings(
+            shiftModeEnabled = true,
+            shiftStartMinutes = 8 * 60,
+            shiftDurationHours = 8,
+            harshBossMode = true
+        )
+        val tasks = listOf(
+            TaskItem(id = 1L, title = "Morning Audit", bucket = "TODAY", estMinutes = 30, slotStartAtMs = slot1Start, deadlineAtMs = slot1End, isActive = true),
+            TaskItem(id = 2L, title = "Reply Client", bucket = "TODAY", estMinutes = 15, slotStartAtMs = slot1End + 10 * 60_000L, deadlineAtMs = slot1End + 25 * 60_000L)
+        )
+
+        val res = rescheduleMissedTaskIntoAvailableSlot(
+            tasks = tasks,
+            missedTaskId = 1L,
+            settings = settings,
+            strikeCount = 1,
+            nowMs = at835Am,
+            use24Hour = false,
+            random = kotlin.random.Random(11)
+        )
+
+        assertTrue(res.roastHeadline.contains("SKIPPED", ignoreCase = true))
+        assertEquals(2L, res.nextActiveTask?.id)
+        val movedAudit = res.missedTask!!
+        assertEquals(1, movedAudit.skippedCount)
+        assertTrue(movedAudit.slotStartAtMs > res.nextActiveTask!!.deadlineAtMs)
+        assertTrue(isSameDay(movedAudit.slotStartAtMs, at835Am))
+        assertTrue(res.roastBody.contains("skipped", ignoreCase = true))
+
+        // Even if skipped at 9:40 PM (after 8h shift), boss keeps it on the same day!
+        val calLate = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 21)
+            set(java.util.Calendar.MINUTE, 40)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val lateMs = calLate.timeInMillis
+        val lateRes = rescheduleMissedTaskIntoAvailableSlot(
+            tasks = listOf(TaskItem(id = 9L, title = "Late report", bucket = "TODAY", estMinutes = 30, slotStartAtMs = lateMs - 30 * 60_000L, deadlineAtMs = lateMs, isActive = true)),
+            missedTaskId = 9L,
+            settings = settings,
+            strikeCount = 1,
+            nowMs = lateMs,
+            use24Hour = false,
+            random = kotlin.random.Random(11)
+        )
+        assertTrue(isSameDay(lateRes.missedTask!!.slotStartAtMs, lateMs))
+    }
+
+    @Test
+    fun weeklyScheduleParserReadsTextCsvAndIcsFormats() {
+        val textInput = """
+            Monday:
+            - 9:00 AM - 9:45 AM Deep coding sprint
+            - Team check-in 15m
+            Tuesday: Client demo 2:00 PM (30m)
+            Daily: Drink electrolytes 10m
+        """.trimIndent()
+        val parsedText = WeeklyScheduleParser.parseText(textInput)
+        val monItems = parsedText.filter { it.dayOfWeek == java.util.Calendar.MONDAY }
+        assertEquals(3, monItems.size)
+        assertEquals(45, monItems[0].estMinutes)
+        assertEquals(9 * 60, monItems[0].preferredStartMin)
+        assertEquals("Deep coding sprint", monItems[0].title)
+        assertTrue(parsedText.count { it.title == "Drink electrolytes" } == 7)
+
+        val csvInput = """
+            Day,Task,Start,Minutes
+            Wednesday,Architecture review,10:30 AM,45
+            Friday,Weekly wrap-up,4:00 PM,20
+        """.trimIndent()
+        val parsedCsv = WeeklyScheduleParser.parseText(csvInput, fileNameHint = "week.csv")
+        assertEquals(2, parsedCsv.size)
+        assertEquals(java.util.Calendar.WEDNESDAY, parsedCsv[0].dayOfWeek)
+        assertEquals(10 * 60 + 30, parsedCsv[0].preferredStartMin)
+        assertEquals(45, parsedCsv[0].estMinutes)
+
+        val icsInput = """
+            BEGIN:VCALENDAR
+            BEGIN:VEVENT
+            SUMMARY:Morning Sync
+            DTSTART:20261214T093000
+            DTEND:20261214T100000
+            RRULE:FREQ=WEEKLY;BYDAY=MO,TH
+            END:VEVENT
+            END:VCALENDAR
+        """.trimIndent()
+        val parsedIcs = WeeklyScheduleParser.parseText(icsInput, fileNameHint = "cal.ics")
+        assertEquals(2, parsedIcs.size)
+        assertEquals(30, parsedIcs[0].estMinutes)
+        assertEquals(9 * 60 + 30, parsedIcs[0].preferredStartMin)
+    }
+}

@@ -1,0 +1,203 @@
+package com.farhan.scheduler.alarm
+
+import android.app.NotificationManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.text.format.DateFormat
+import com.farhan.scheduler.data.SchedulerStore
+import com.farhan.scheduler.data.formatClock
+import com.farhan.scheduler.data.formatSlotWindow
+import com.farhan.scheduler.data.pickBossRoast
+
+class ReminderReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val store = SchedulerStore(context)
+        val snap = store.load()
+        val taskId = intent.getLongExtra(ReminderScheduler.EXTRA_TASK_ID, -1L)
+        val taskTitle = intent.getStringExtra(ReminderScheduler.EXTRA_TASK_TITLE) ?: "your current task"
+        val deadlineMs = intent.getLongExtra(ReminderScheduler.EXTRA_DEADLINE_MS, 0L)
+        val is24 = DateFormat.is24HourFormat(context)
+
+        when (intent.action) {
+            ReminderScheduler.ACTION_WATER_DUE -> {
+                ReminderScheduler.showWaterNotification(
+                    context,
+                    snap.waterGlassesToday,
+                    snap.settings.waterGoalGlasses
+                )
+                // Re-nudge in 15m automatically if user forgets to tap Done
+                ReminderScheduler.scheduleWaterReminder(context, 15)
+            }
+
+            ReminderScheduler.ACTION_LOG_WATER -> {
+                store.logWater()
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(ReminderScheduler.NOTIF_WATER)
+                ReminderScheduler.scheduleWaterReminder(context, snap.settings.waterIntervalMin)
+            }
+
+            ReminderScheduler.ACTION_SNOOZE_WATER -> {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(ReminderScheduler.NOTIF_WATER)
+                ReminderScheduler.scheduleWaterReminder(context, 15)
+            }
+
+            ReminderScheduler.ACTION_RUNWAY_2M -> {
+                ReminderScheduler.showFocusNotification(
+                    context,
+                    ReminderScheduler.NOTIF_FOCUS,
+                    "2 Mins Left — Wrap Up Now",
+                    "Boss check-in: finish \"$taskTitle\" before the clock hits zero."
+                )
+            }
+
+            ReminderScheduler.ACTION_TIMER_DONE -> {
+                ReminderScheduler.showFocusNotification(
+                    context,
+                    ReminderScheduler.NOTIF_FOCUS,
+                    "Time Block Up! Did you finish?",
+                    "Mark \"$taskTitle\" Done now or hit +5m sprint."
+                )
+            }
+
+            ReminderScheduler.ACTION_MISSED_TASK -> {
+                val open = snap.tasks.firstOrNull { it.bucket == "TODAY" && !it.isDone }
+                if (open != null) {
+                    val now = System.currentTimeMillis()
+                    val isOverdue = open.deadlineAtMs in 1..now
+                    if (isOverdue || !store.isTimerRunning()) {
+                        val strike = store.bumpHarassStrike()
+                        val overdueMin = if (isOverdue) {
+                            ((now - open.deadlineAtMs) / 60_000L).toInt().coerceAtLeast(1)
+                        } else 0
+                        val roast = pickBossRoast(
+                            open.title,
+                            overdueMin,
+                            formatClock(open.deadlineAtMs, is24),
+                            strike,
+                            snap.settings.harshBossMode
+                        )
+                        ReminderScheduler.showBossNotification(
+                            context,
+                            open.id,
+                            roast.headline,
+                            "${roast.body} (Roasting every 5m until you start/finish!)",
+                            isHarassment = snap.settings.harshBossMode
+                        )
+                    }
+                    ReminderScheduler.scheduleMissedTaskNudge(context, open.title, 5)
+                }
+            }
+
+            ReminderScheduler.ACTION_SLOT_START -> {
+                val open = snap.tasks.firstOrNull { it.id == taskId && !it.isDone }
+                    ?: snap.tasks.firstOrNull { it.bucket == "TODAY" && !it.isDone }
+                if (open != null) {
+                    val slotWindow = formatSlotWindow(open.slotStartAtMs, open.deadlineAtMs, is24)
+                    ReminderScheduler.showBossNotification(
+                        context,
+                        open.id,
+                        "👔 NEW SLOT: \"${open.title}\"",
+                        "Boss assigned $slotWindow. Switch focus and start now."
+                    )
+                    ReminderScheduler.scheduleBossDeadlineAlarms(context, snap.tasks)
+                }
+            }
+
+            ReminderScheduler.ACTION_BOSS_WARNING -> {
+                val open = snap.tasks.firstOrNull { it.id == taskId && !it.isDone }
+                    ?: snap.tasks.firstOrNull { it.bucket == "TODAY" && !it.isDone }
+                if (open != null) {
+                    val due = formatClock(if (deadlineMs > 0L) deadlineMs else open.deadlineAtMs, is24)
+                    ReminderScheduler.showBossNotification(
+                        context,
+                        open.id,
+                        "⚠ BOSS WARNING: Due at $due",
+                        "Time limit almost up for \"${open.title}\". Finish it before $due!"
+                    )
+                }
+            }
+
+            ReminderScheduler.ACTION_BOSS_OVERDUE -> {
+                val open = snap.tasks.firstOrNull { it.id == taskId && !it.isDone }
+                    ?: snap.tasks.firstOrNull { it.bucket == "TODAY" && !it.isDone }
+                if (open != null) {
+                    val now = System.currentTimeMillis()
+                    if (!store.isTimerRunning()) {
+                        val res = store.rescheduleMissedTask(open.id, is24, now)
+                        ReminderScheduler.showBossNotification(
+                            context,
+                            res.nextActiveTask?.id ?: open.id,
+                            res.roastHeadline,
+                            "${res.roastBody} (Harassing every 5m until you start!)",
+                            isHarassment = snap.settings.harshBossMode
+                        )
+                        ReminderScheduler.scheduleBossDeadlineAlarms(context, res.tasks)
+                        res.nextActiveTask?.let { next ->
+                            ReminderScheduler.scheduleMissedTaskNudge(context, next.title, 5)
+                        }
+                    } else {
+                        val dlMs = if (deadlineMs > 0L) deadlineMs else open.deadlineAtMs
+                        val due = formatClock(dlMs, is24)
+                        val overdueMin = ((now - dlMs) / 60_000L).toInt().coerceAtLeast(1)
+                        val strike = store.bumpHarassStrike()
+                        val roast = pickBossRoast(
+                            taskTitle = open.title,
+                            overdueMin = overdueMin,
+                            dueClock = due,
+                            strikeCount = strike,
+                            useHarsh = snap.settings.harshBossMode
+                        )
+                        ReminderScheduler.showBossNotification(
+                            context,
+                            open.id,
+                            roast.headline,
+                            "${roast.body} (Finish or tap Done!)",
+                            isHarassment = snap.settings.harshBossMode
+                        )
+                        ReminderScheduler.scheduleNextHarassAlarm(context, open, 5)
+                    }
+                }
+            }
+
+            ReminderScheduler.ACTION_SKIP_TASK -> {
+                val targetId = if (taskId > 0L) taskId else snap.tasks.firstOrNull { it.bucket == "TODAY" && !it.isDone }?.id ?: -1L
+                if (targetId > 0L) {
+                    val res = store.rescheduleMissedTask(targetId, is24)
+                    ReminderScheduler.scheduleBossDeadlineAlarms(context, res.tasks)
+                    res.nextActiveTask?.let { next ->
+                        ReminderScheduler.scheduleMissedTaskNudge(context, next.title, 5)
+                    }
+                    ReminderScheduler.showBossNotification(
+                        context,
+                        res.nextActiveTask?.id ?: targetId,
+                        res.roastHeadline,
+                        res.roastBody,
+                        isHarassment = snap.settings.harshBossMode
+                    )
+                }
+            }
+
+            ReminderScheduler.ACTION_COMPLETE_TASK -> {
+                val targetId = if (taskId > 0L) taskId else snap.tasks.firstOrNull { it.bucket == "TODAY" && !it.isDone }?.id ?: -1L
+                if (targetId > 0L) {
+                    val (updated, _) = store.completeTaskById(targetId)
+                    ReminderScheduler.scheduleBossDeadlineAlarms(context, updated)
+                }
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(ReminderScheduler.NOTIF_BOSS)
+            }
+
+            ReminderScheduler.ACTION_EXTEND_TASK -> {
+                val targetId = if (taskId > 0L) taskId else snap.tasks.firstOrNull { it.bucket == "TODAY" && !it.isDone }?.id ?: -1L
+                if (targetId > 0L) {
+                    val updated = store.extendTaskDeadline(targetId, 15)
+                    ReminderScheduler.scheduleBossDeadlineAlarms(context, updated)
+                }
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(ReminderScheduler.NOTIF_BOSS)
+            }
+        }
+    }
+}
