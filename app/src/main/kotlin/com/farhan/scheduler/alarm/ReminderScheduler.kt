@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
@@ -55,6 +57,22 @@ object ReminderScheduler {
     const val NOTIF_FOCUS = 5002
     const val NOTIF_MISSED = 5003
     const val NOTIF_BOSS = 5004
+
+    enum class BossMood {
+        BRIEFING,
+        ANNOYED,
+        FURIOUS,
+        WATER
+    }
+
+    private val badgeCache = mutableMapOf<Int, Bitmap>()
+
+    private fun loadBadgeBitmap(context: Context, resId: Int): Bitmap? {
+        badgeCache[resId]?.let { return it }
+        val bmp = BitmapFactory.decodeResource(context.resources, resId) ?: return null
+        badgeCache[resId] = bmp
+        return bmp
+    }
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -292,7 +310,8 @@ object ReminderScheduler {
         taskId: Long,
         headline: String,
         body: String,
-        isHarassment: Boolean = false
+        isHarassment: Boolean = false,
+        mood: BossMood = if (isHarassment) BossMood.FURIOUS else BossMood.ANNOYED
     ) {
         ensureChannels(context)
         val openApp = PendingIntent.getActivity(
@@ -330,8 +349,29 @@ object ReminderScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val smallIconRes = when (mood) {
+            BossMood.FURIOUS -> R.drawable.ic_stat_boss_angry
+            BossMood.ANNOYED -> R.drawable.ic_stat_boss_warn
+            BossMood.BRIEFING -> R.drawable.ic_stat_focus
+            BossMood.WATER -> R.drawable.ic_stat_water
+        }
+        val largeBadgeRes = when (mood) {
+            BossMood.FURIOUS -> R.drawable.notif_boss_furious
+            BossMood.ANNOYED -> R.drawable.notif_boss_annoyed
+            BossMood.BRIEFING -> R.drawable.notif_boss_briefing
+            BossMood.WATER -> R.drawable.notif_water_boss
+        }
+        val accentColor = when (mood) {
+            BossMood.FURIOUS -> 0xFFEF4444.toInt()
+            BossMood.ANNOYED -> 0xFFF59E0B.toInt()
+            BossMood.BRIEFING -> 0xFF6366F1.toInt()
+            BossMood.WATER -> 0xFF0EA5E9.toInt()
+        }
+
         val notif = NotificationCompat.Builder(context, channel)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(smallIconRes)
+            .setLargeIcon(loadBadgeBitmap(context, largeBadgeRes))
+            .setColor(accentColor)
             .setContentTitle(headline)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -372,7 +412,9 @@ object ReminderScheduler {
         )
 
         val notif = NotificationCompat.Builder(context, CHANNEL_HYDRATION)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_water)
+            .setLargeIcon(loadBadgeBitmap(context, R.drawable.notif_water_boss))
+            .setColor(0xFF0EA5E9.toInt())
             .setContentTitle("DRINK WATER NOW ($glassesToday/$goal today)")
             .setContentText("Put down your phone for 5 seconds and take 2 sips.")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -387,7 +429,13 @@ object ReminderScheduler {
         nm.notify(NOTIF_WATER, notif)
     }
 
-    fun showFocusNotification(context: Context, notifId: Int, title: String, body: String) {
+    fun showFocusNotification(
+        context: Context,
+        notifId: Int,
+        title: String,
+        body: String,
+        mood: BossMood = BossMood.ANNOYED
+    ) {
         ensureChannels(context)
         val openApp = PendingIntent.getActivity(
             context,
@@ -395,8 +443,21 @@ object ReminderScheduler {
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val smallIconRes = if (mood == BossMood.ANNOYED) {
+            R.drawable.ic_stat_boss_warn
+        } else {
+            R.drawable.ic_stat_focus
+        }
+        val largeBadgeRes = if (mood == BossMood.ANNOYED) {
+            R.drawable.notif_boss_annoyed
+        } else {
+            R.drawable.notif_boss_briefing
+        }
+        val accentColor = if (mood == BossMood.ANNOYED) 0xFFF59E0B.toInt() else 0xFF6366F1.toInt()
         val notif = NotificationCompat.Builder(context, CHANNEL_FOCUS)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(smallIconRes)
+            .setLargeIcon(loadBadgeBitmap(context, largeBadgeRes))
+            .setColor(accentColor)
             .setContentTitle(title)
             .setContentText(body)
             .setPriority(NotificationCompat.PRIORITY_HIGH)

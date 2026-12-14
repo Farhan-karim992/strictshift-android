@@ -6,6 +6,7 @@ import android.text.format.DateFormat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.farhan.scheduler.alarm.ReminderScheduler
+import com.farhan.scheduler.alarm.ReminderScheduler.BossMood
 import com.farhan.scheduler.audio.BrownNoisePlayer
 import com.farhan.scheduler.data.Climate
 import com.farhan.scheduler.data.HydrationPlan
@@ -269,7 +270,8 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
             res.nextActiveTask?.id ?: taskId,
             res.roastHeadline,
             res.roastBody,
-            isHarassment = snap.settings.harshBossMode
+            isHarassment = snap.settings.harshBossMode,
+            mood = if (snap.settings.harshBossMode) BossMood.FURIOUS else BossMood.ANNOYED
         )
         val nextActive = res.nextActiveTask
         val total = ((nextActive?.estMinutes ?: 15) * 60).coerceAtLeast(60)
@@ -821,7 +823,8 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
             target?.id ?: -1L,
             roast.headline,
             roast.body,
-            isHarassment = cur.settings.harshBossMode
+            isHarassment = cur.settings.harshBossMode,
+            mood = if (cur.settings.harshBossMode) BossMood.FURIOUS else BossMood.ANNOYED
         )
         _ui.update { it.copy(toastMessage = "Sent Boss Roast & Harass alarm!") }
     }

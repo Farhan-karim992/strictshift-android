@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.text.format.DateFormat
+import com.farhan.scheduler.alarm.ReminderScheduler.BossMood
 import com.farhan.scheduler.data.SchedulerStore
 import com.farhan.scheduler.data.formatClock
 import com.farhan.scheduler.data.formatSlotWindow
@@ -48,7 +49,8 @@ class ReminderReceiver : BroadcastReceiver() {
                     context,
                     ReminderScheduler.NOTIF_FOCUS,
                     "2 Mins Left — Wrap Up Now",
-                    "Boss check-in: finish \"$taskTitle\" before the clock hits zero."
+                    "Boss check-in: finish \"$taskTitle\" before the clock hits zero.",
+                    mood = BossMood.BRIEFING
                 )
             }
 
@@ -57,7 +59,8 @@ class ReminderReceiver : BroadcastReceiver() {
                     context,
                     ReminderScheduler.NOTIF_FOCUS,
                     "Time Block Up! Did you finish?",
-                    "Mark \"$taskTitle\" Done now or hit +5m sprint."
+                    "Mark \"$taskTitle\" Done now or hit +5m sprint.",
+                    mood = BossMood.ANNOYED
                 )
             }
 
@@ -78,12 +81,18 @@ class ReminderReceiver : BroadcastReceiver() {
                             strike,
                             snap.settings.harshBossMode
                         )
+                        val mood = when {
+                            !snap.settings.harshBossMode -> BossMood.BRIEFING
+                            strike >= 2 || overdueMin >= 6 -> BossMood.FURIOUS
+                            else -> BossMood.ANNOYED
+                        }
                         ReminderScheduler.showBossNotification(
                             context,
                             open.id,
                             roast.headline,
                             "${roast.body} (Roasting every 5m until you start/finish!)",
-                            isHarassment = snap.settings.harshBossMode
+                            isHarassment = snap.settings.harshBossMode,
+                            mood = mood
                         )
                     }
                     ReminderScheduler.scheduleMissedTaskNudge(context, open.title, 5)
@@ -99,7 +108,8 @@ class ReminderReceiver : BroadcastReceiver() {
                         context,
                         open.id,
                         "👔 NEW SLOT: \"${open.title}\"",
-                        "Boss assigned $slotWindow. Switch focus and start now."
+                        "Boss assigned $slotWindow. Switch focus and start now.",
+                        mood = BossMood.BRIEFING
                     )
                     ReminderScheduler.scheduleBossDeadlineAlarms(context, snap.tasks)
                 }
@@ -114,7 +124,8 @@ class ReminderReceiver : BroadcastReceiver() {
                         context,
                         open.id,
                         "⚠ BOSS WARNING: Due at $due",
-                        "Time limit almost up for \"${open.title}\". Finish it before $due!"
+                        "Time limit almost up for \"${open.title}\". Finish it before $due!",
+                        mood = BossMood.ANNOYED
                     )
                 }
             }
@@ -131,7 +142,8 @@ class ReminderReceiver : BroadcastReceiver() {
                             res.nextActiveTask?.id ?: open.id,
                             res.roastHeadline,
                             "${res.roastBody} (Harassing every 5m until you start!)",
-                            isHarassment = snap.settings.harshBossMode
+                            isHarassment = snap.settings.harshBossMode,
+                            mood = if (snap.settings.harshBossMode) BossMood.FURIOUS else BossMood.ANNOYED
                         )
                         ReminderScheduler.scheduleBossDeadlineAlarms(context, res.tasks)
                         res.nextActiveTask?.let { next ->
@@ -154,7 +166,8 @@ class ReminderReceiver : BroadcastReceiver() {
                             open.id,
                             roast.headline,
                             "${roast.body} (Finish or tap Done!)",
-                            isHarassment = snap.settings.harshBossMode
+                            isHarassment = snap.settings.harshBossMode,
+                            mood = if (snap.settings.harshBossMode) BossMood.FURIOUS else BossMood.ANNOYED
                         )
                         ReminderScheduler.scheduleNextHarassAlarm(context, open, 5)
                     }
@@ -174,7 +187,8 @@ class ReminderReceiver : BroadcastReceiver() {
                         res.nextActiveTask?.id ?: targetId,
                         res.roastHeadline,
                         res.roastBody,
-                        isHarassment = snap.settings.harshBossMode
+                        isHarassment = snap.settings.harshBossMode,
+                        mood = if (snap.settings.harshBossMode) BossMood.FURIOUS else BossMood.ANNOYED
                     )
                 }
             }
