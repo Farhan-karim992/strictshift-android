@@ -73,6 +73,13 @@ data class TaskMissStat(
     val failedCount: Int
 )
 
+data class ChartBucket(
+    val label: String,
+    val completedCount: Int,
+    val failedCount: Int,
+    val isCurrent: Boolean = false
+)
+
 data class PeriodReport(
     val daysWindow: Int,
     val completedCount: Int,
@@ -80,8 +87,12 @@ data class PeriodReport(
     val lateCount: Int,
     val failedCount: Int,
     val completionRatePct: Int,
+    val activeDaysCount: Int,
+    val currentWinStreak: Int,
     val mostMissed: TaskMissStat?,
     val leastMissed: TaskMissStat?,
+    val chartBuckets: List<ChartBucket>,
+    val heatmapDays: List<ChartBucket>,
     val taskStats: List<TaskMissStat>,
     val bossVerdict: String
 )
@@ -91,12 +102,14 @@ fun computePeriodReport(
     daysWindow: Int,
     nowMs: Long = System.currentTimeMillis()
 ): PeriodReport {
-    val calCutoff = Calendar.getInstance().apply {
+    val todayMidnightCal = Calendar.getInstance().apply {
         timeInMillis = nowMs
         set(Calendar.HOUR_OF_DAY, 0)
         set(Calendar.MINUTE, 0)
         set(Calendar.SECOND, 0)
         set(Calendar.MILLISECOND, 0)
+    }
+    val calCutoff = (todayMidnightCal.clone() as Calendar).apply {
         add(Calendar.DAY_OF_YEAR, -(daysWindow - 1).coerceAtLeast(0))
     }
     val cutoffMs = calCutoff.timeInMillis
@@ -108,6 +121,61 @@ fun computePeriodReport(
     val failedCount = windowEvents.count { it.outcome == TaskOutcomeType.FAILED }
     val total = completedCount + failedCount
     val rate = if (total > 0) ((completedCount * 100f) / total).roundToInt() else 0
+
+    // Per-day buckets for bar charts & heatmap
+    val dayMs = 24L * 3_600_000L
+    val todayStartMs = todayMidnightCal.timeInMillis
+
+    fun sliceBucket(startMs: Long, endMs: Long, label: String, isCurrent: Boolean): ChartBucket {
+        val slice = events.filter { it.timestampMs in startMs until endMs }
+        val comp = slice.count { it.outcome != TaskOutcomeType.FAILED }
+        val fail = slice.count { it.outcome == TaskOutcomeType.FAILED }
+        return ChartBucket(label = label, completedCount = comp, failedCount = fail, isCurrent = isCurrent)
+    }
+
+    val dailyShortFmt = SimpleDateFormat("EEE", Locale.getDefault())
+    val dayNumFmt = SimpleDateFormat("d", Locale.getDefault())
+
+    val chartBuckets = if (daysWindow <= 7) {
+        (6 downTo 0).map { daysAgo ->
+            val s = todayStartMs - daysAgo * dayMs
+            val e = if (daysAgo == 0) nowMs + 1L else s + dayMs
+            val label = if (daysAgo == 0) "Today" else dailyShortFmt.format(Date(s)).take(3)
+            sliceBucket(s, e, label, daysAgo == 0)
+        }
+    } else {
+        // 5 buckets of 6 days covering the trailing 30 days
+        val dateRangeFmt = SimpleDateFormat("M/d", Locale.getDefault())
+        (4 downTo 0).map { idx ->
+            val endAgo = idx * 6
+            val startAgo = endAgo + 5
+            val s = todayStartMs - startAgo * dayMs
+            val e = if (endAgo == 0) nowMs + 1L else todayStartMs - (endAgo - 1) * dayMs
+            val label = if (idx == 0) "Now" else dateRangeFmt.format(Date(s))
+            sliceBucket(s, e, label, idx == 0)
+        }
+    }
+
+    // 28-day (4 weeks x 7 days) consistency grid
+    val heatmapDays = (27 downTo 0).map { daysAgo ->
+        val s = todayStartMs - daysAgo * dayMs
+        val e = if (daysAgo == 0) nowMs + 1L else s + dayMs
+        sliceBucket(s, e, dayNumFmt.format(Date(s)), daysAgo == 0)
+    }
+
+    val activeDaysCount = heatmapDays.takeLast(daysWindow.coerceAtMost(28)).count {
+        it.completedCount + it.failedCount > 0
+    }
+    var streak = 0
+    for (cell in heatmapDays.asReversed()) {
+        if (cell.completedCount > 0 && cell.completedCount >= cell.failedCount) {
+            streak++
+        } else if (cell.isCurrent && cell.completedCount == 0 && cell.failedCount == 0) {
+            continue
+        } else {
+            break
+        }
+    }
 
     val grouped = windowEvents
         .filter { it.taskTitle.isNotBlank() }
@@ -157,8 +225,12 @@ fun computePeriodReport(
         lateCount = lateCount,
         failedCount = failedCount,
         completionRatePct = rate,
+        activeDaysCount = activeDaysCount,
+        currentWinStreak = streak,
         mostMissed = mostMissed,
         leastMissed = leastMissed,
+        chartBuckets = chartBuckets,
+        heatmapDays = heatmapDays,
         taskStats = stats,
         bossVerdict = verdict
     )

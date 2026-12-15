@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -12,12 +13,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -46,7 +50,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -60,6 +69,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.farhan.scheduler.data.BossStatus
 import com.farhan.scheduler.data.BossUrgency
+import com.farhan.scheduler.data.ChartBucket
 import com.farhan.scheduler.data.Climate
 import com.farhan.scheduler.data.ORDERED_WEEK_DAYS
 import com.farhan.scheduler.data.TaskItem
@@ -1187,26 +1197,29 @@ private fun ReportScreen(state: SchedulerUiState, vm: SchedulerViewModel) {
     val report = computePeriodReport(state.taskHistory, state.reportDaysWindow, state.nowMs)
     val weeklyQuick = computePeriodReport(state.taskHistory, 7, state.nowMs)
     val monthlyQuick = computePeriodReport(state.taskHistory, 30, state.nowMs)
-    val periodLabel = if (state.reportDaysWindow >= 30) "Monthly Report (30 Days)" else "Weekly Report (7 Days)"
+    val isWeek = state.reportDaysWindow < 30
+    val periodLabel = if (isWeek) "Weekly Analytics · Last 7 Days" else "Monthly Analytics · Last 30 Days"
+    val totalLogged = report.completedCount + report.failedCount
 
-    Surface(shape = RoundedCornerShape(20.dp), color = CardBg, modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // 1. Hero Card: Segmented Switcher + Win-Rate Donut Ring + KPI Stack
+    Surface(shape = RoundedCornerShape(22.dp), color = CardBg, modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("📊 Boss Performance Report", color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("📊 Boss Performance", color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                     Text(periodLabel, color = SkyAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = if (report.completionRatePct >= 70) GreenAccent.copy(alpha = 0.2f) else RedUrgent.copy(alpha = 0.2f)
+                    color = AmberAccent.copy(alpha = 0.18f)
                 ) {
                     Text(
-                        text = "${report.completionRatePct}% win rate",
-                        color = if (report.completionRatePct >= 70) GreenAccent else RedUrgent,
+                        text = "🔥 ${report.currentWinStreak}d streak",
+                        color = AmberAccent,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -1214,27 +1227,124 @@ private fun ReportScreen(state: SchedulerUiState, vm: SchedulerViewModel) {
                 }
             }
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val isWeek = state.reportDaysWindow < 30
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isWeek) TealAccent.copy(alpha = 0.24f) else SoftBg,
-                    modifier = Modifier.weight(1f).clickable { vm.selectReportPeriod(7) }
-                ) {
-                    Column(modifier = Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Weekly (7d)", color = if (isWeek) TealAccent else TextMain, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        Text("${weeklyQuick.completedCount}✓ · ${weeklyQuick.failedCount}✕", color = TextMuted, fontSize = 11.sp)
+            // Segmented Pill Switcher
+            Surface(shape = RoundedCornerShape(14.dp), color = SoftBg, modifier = Modifier.fillMaxWidth()) {
+                Row(modifier = Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isWeek) TealAccent else Color.Transparent,
+                        modifier = Modifier.weight(1f).clickable { vm.selectReportPeriod(7) }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Weekly (7D)",
+                                color = if (isWeek) Color(0xFF042F2E) else TextMain,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = "${weeklyQuick.completedCount}✓ · ${weeklyQuick.failedCount}✕",
+                                color = if (isWeek) Color(0xFF064E3B) else TextMuted,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (!isWeek) SkyAccent else Color.Transparent,
+                        modifier = Modifier.weight(1f).clickable { vm.selectReportPeriod(30) }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Monthly (30D)",
+                                color = if (!isWeek) Color(0xFF082F49) else TextMain,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = "${monthlyQuick.completedCount}✓ · ${monthlyQuick.failedCount}✕",
+                                color = if (!isWeek) Color(0xFF0C4A6E) else TextMuted,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (!isWeek) SkyAccent.copy(alpha = 0.24f) else SoftBg,
-                    modifier = Modifier.weight(1f).clickable { vm.selectReportPeriod(30) }
-                ) {
-                    Column(modifier = Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Monthly (30d)", color = if (!isWeek) SkyAccent else TextMain, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        Text("${monthlyQuick.completedCount}✓ · ${monthlyQuick.failedCount}✕", color = TextMuted, fontSize = 11.sp)
+            }
+
+            // Donut Ring + KPI Stack
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(126.dp)) {
+                    val compSweep = if (totalLogged > 0) (360f * report.completedCount / totalLogged.toFloat()) else 0f
+                    val failSweep = if (totalLogged > 0) (360f - compSweep) else 0f
+                    Canvas(modifier = Modifier.size(114.dp)) {
+                        drawArc(
+                            color = Color(0x2894A3B8),
+                            startAngle = -90f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            style = Stroke(width = 24f, cap = StrokeCap.Round)
+                        )
+                        if (failSweep > 0f) {
+                            drawArc(
+                                color = RedUrgent,
+                                startAngle = -90f + compSweep,
+                                sweepAngle = failSweep,
+                                useCenter = false,
+                                style = Stroke(width = 24f, cap = StrokeCap.Butt)
+                            )
+                        }
+                        if (compSweep > 0f) {
+                            drawArc(
+                                color = GreenAccent,
+                                startAngle = -90f,
+                                sweepAngle = compSweep,
+                                useCenter = false,
+                                style = Stroke(width = 24f, cap = StrokeCap.Round)
+                            )
+                        }
                     }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = if (totalLogged > 0) "${report.completionRatePct}%" else "--",
+                            color = TextMain,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                        Text("WIN RATE", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    KpiMiniPill(
+                        dotColor = GreenAccent,
+                        label = "Completed",
+                        value = "${report.completedCount}",
+                        sub = "${report.onTimeCount} on time · ${report.lateCount} late"
+                    )
+                    KpiMiniPill(
+                        dotColor = RedUrgent,
+                        label = "Failed / Missed",
+                        value = "${report.failedCount}",
+                        sub = "skipped or overdue"
+                    )
+                    KpiMiniPill(
+                        dotColor = SkyAccent,
+                        label = "Active Days",
+                        value = "${report.activeDaysCount}",
+                        sub = "out of last ${report.daysWindow}d"
+                    )
                 }
             }
 
@@ -1254,90 +1364,324 @@ private fun ReportScreen(state: SchedulerUiState, vm: SchedulerViewModel) {
         }
     }
 
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Surface(shape = RoundedCornerShape(18.dp), color = CardBg, modifier = Modifier.weight(1f)) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("COMPLETED", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Text("${report.completedCount}", color = GreenAccent, fontSize = 34.sp, fontWeight = FontWeight.Black)
-                Text("${report.onTimeCount} on time · ${report.lateCount} late", color = TextMuted, fontSize = 11.sp)
+    // 2. Grouped Bar Chart Card
+    Surface(shape = RoundedCornerShape(22.dp), color = CardBg, modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = if (isWeek) "📈 Daily Output (7 Days)" else "📈 Period Trend (30 Days)",
+                        color = TextMain,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text("Completed vs Failed per period", color = TextMuted, fontSize = 11.sp)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    LegendDot(color = GreenAccent, label = "Done")
+                    LegendDot(color = RedUrgent, label = "Failed")
+                }
             }
+
+            GroupedReportBarChart(buckets = report.chartBuckets)
         }
-        Surface(shape = RoundedCornerShape(18.dp), color = CardBg, modifier = Modifier.weight(1f)) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("FAILED / MISSED", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Text("${report.failedCount}", color = RedUrgent, fontSize = 34.sp, fontWeight = FontWeight.Black)
-                Text("skipped or deadline blown", color = TextMuted, fontSize = 11.sp)
+    }
+
+    // 3. 28-Day Consistency Heatmap Calendar
+    Surface(shape = RoundedCornerShape(22.dp), color = CardBg, modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("🟩 28-Day Focus Grid", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text("${report.currentWinStreak}d streak", color = TealAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+
+            val rows = report.heatmapDays.chunked(7)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                rows.forEach { weekRow ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        weekRow.forEach { cell ->
+                            val cellTotal = cell.completedCount + cell.failedCount
+                            val cellColor = when {
+                                cellTotal == 0 -> SoftBg
+                                cell.failedCount == 0 -> GreenAccent.copy(alpha = 0.85f)
+                                cell.completedCount >= cell.failedCount -> TealAccent.copy(alpha = 0.72f)
+                                cell.completedCount > 0 -> AmberAccent.copy(alpha = 0.78f)
+                                else -> RedUrgent.copy(alpha = 0.82f)
+                            }
+                            val txtColor = if (cellTotal == 0) TextMuted else Color(0xFF06121E)
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(cellColor)
+                                    .then(
+                                        if (cell.isCurrent) {
+                                            Modifier.border(1.5.dp, SkyAccent, RoundedCornerShape(8.dp))
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                            ) {
+                                Text(
+                                    text = cell.label,
+                                    color = txtColor,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LegendDot(color = SoftBg, label = "None")
+                LegendDot(color = RedUrgent.copy(alpha = 0.82f), label = "Missed")
+                LegendDot(color = AmberAccent.copy(alpha = 0.78f), label = "Mixed")
+                LegendDot(color = GreenAccent.copy(alpha = 0.85f), label = "Crushed")
             }
         }
     }
 
-    Surface(shape = RoundedCornerShape(20.dp), color = CardBg, modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Miss Spotlight", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+    // 4. Miss Spotlight (Most vs Least Missed)
+    Surface(shape = RoundedCornerShape(22.dp), color = CardBg, modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("🎯 Miss Spotlight", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
 
             Surface(shape = RoundedCornerShape(14.dp), color = RedUrgent.copy(alpha = 0.14f), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("🔥 Task Missed the Most", color = RedUrgent, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
-                    val most = report.mostMissed
-                    if (most == null) {
-                        Text("None! Zero missed tasks in this window.", color = GreenAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    } else {
-                        Text(most.taskTitle, color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        Text("${most.failedCount} failed · ${most.completedCount} completed", color = Color(0xFFFECACA), fontSize = 12.sp)
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("🔥 Task Missed the Most", color = RedUrgent, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                        val most = report.mostMissed
+                        if (most == null) {
+                            Text("Zero failed tasks in this period!", color = GreenAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        } else {
+                            Text(most.taskTitle, color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("${most.failedCount} failed · ${most.completedCount} done", color = Color(0xFFFECACA), fontSize = 11.sp)
+                        }
+                    }
+                    report.mostMissed?.let { most ->
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.size(40.dp).clip(CircleShape).background(RedUrgent.copy(alpha = 0.25f))
+                        ) {
+                            Text("${most.failedCount}✕", color = RedUrgent, fontSize = 12.sp, fontWeight = FontWeight.Black)
+                        }
                     }
                 }
             }
 
             Surface(shape = RoundedCornerShape(14.dp), color = TealAccent.copy(alpha = 0.13f), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("🏆 Task Missed the Least", color = TealAccent, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
-                    val least = report.leastMissed
-                    if (least == null) {
-                        Text("No tasks tracked yet in this period.", color = TextMuted, fontSize = 13.sp)
-                    } else {
-                        Text(least.taskTitle, color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        val singleNote = if (report.taskStats.size == 1) " · only 1 task tracked so far" else ""
-                        Text("${least.failedCount} failed · ${least.completedCount} completed$singleNote", color = TextMuted, fontSize = 12.sp)
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("🏆 Task Missed the Least", color = TealAccent, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                        val least = report.leastMissed
+                        if (least == null) {
+                            Text("No tasks tracked yet in this period.", color = TextMuted, fontSize = 13.sp)
+                        } else {
+                            Text(least.taskTitle, color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            val singleNote = if (report.taskStats.size == 1) " · 1 task tracked" else ""
+                            Text("${least.failedCount} failed · ${least.completedCount} done$singleNote", color = TextMuted, fontSize = 11.sp)
+                        }
+                    }
+                    report.leastMissed?.let { least ->
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.size(40.dp).clip(CircleShape).background(TealAccent.copy(alpha = 0.22f))
+                        ) {
+                            Text("${least.completedCount}✓", color = TealAccent, fontSize = 12.sp, fontWeight = FontWeight.Black)
+                        }
                     }
                 }
             }
         }
     }
 
-    Surface(shape = RoundedCornerShape(20.dp), color = CardBg, modifier = Modifier.fillMaxWidth()) {
+    // 5. Per-Task Breakdown with Proportional Win/Fail Progress Bars
+    Surface(shape = RoundedCornerShape(22.dp), color = CardBg, modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Per-Task Breakdown (${report.taskStats.size})", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text("📋 Per-Task Breakdown (${report.taskStats.size})", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             if (report.taskStats.isEmpty()) {
                 Text(
-                    text = "Complete or skip tasks on Now / Plan to build your Weekly & Monthly Boss scorecard.",
+                    text = "Complete or skip tasks on Now / Plan to see graphs and task win rates.",
                     color = TextMuted,
                     fontSize = 12.sp
                 )
             } else {
-                report.taskStats.take(20).forEach { stat ->
-                    Surface(shape = RoundedCornerShape(12.dp), color = SoftBg, modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = stat.taskTitle,
-                                color = TextMain,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.weight(1f).padding(end = 10.dp)
-                            )
-                            Text(
-                                text = "${stat.completedCount}✓  ${stat.failedCount}✕",
-                                color = if (stat.failedCount > stat.completedCount) RedUrgent else GreenAccent,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                softWrap = false
-                            )
+                report.taskStats.take(20).forEachIndexed { idx, stat ->
+                    val sum = (stat.completedCount + stat.failedCount).coerceAtLeast(1)
+                    val compFrac = stat.completedCount.toFloat() / sum.toFloat()
+                    val pct = (compFrac * 100f).toInt()
+                    Surface(shape = RoundedCornerShape(14.dp), color = SoftBg, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "#${idx + 1} · ${stat.taskTitle}",
+                                    color = TextMain,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                )
+                                Text(
+                                    text = "$pct% (${stat.completedCount}✓ / ${stat.failedCount}✕)",
+                                    color = if (stat.failedCount > stat.completedCount) RedUrgent else GreenAccent,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    softWrap = false
+                                )
+                            }
+                            Canvas(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                            ) {
+                                drawRect(color = RedUrgent.copy(alpha = 0.85f), size = size)
+                                if (compFrac > 0f) {
+                                    drawRect(
+                                        color = GreenAccent,
+                                        size = Size(width = size.width * compFrac, height = size.height)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KpiMiniPill(dotColor: Color, label: String, value: String, sub: String) {
+    Surface(shape = RoundedCornerShape(12.dp), color = SoftBg, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.weight(1f)) {
+                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+                Column {
+                    Text(label, color = TextMain, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(sub, color = TextMuted, fontSize = 10.sp)
+                }
+            }
+            Text(value, color = dotColor, fontSize = 16.sp, fontWeight = FontWeight.Black)
+        }
+    }
+}
+
+@Composable
+private fun LegendDot(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(color))
+        Text(label, color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun GroupedReportBarChart(buckets: List<ChartBucket>) {
+    if (buckets.isEmpty()) return
+    val maxVal = buckets.maxOf { maxOf(it.completedCount, it.failedCount) }.coerceAtLeast(2)
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            buckets.forEach { b ->
+                val txt = when {
+                    b.completedCount == 0 && b.failedCount == 0 -> ""
+                    else -> "${b.completedCount}/${b.failedCount}"
+                }
+                Text(
+                    text = txt,
+                    color = if (b.failedCount > b.completedCount) RedUrgent else TealAccent,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        Canvas(modifier = Modifier.fillMaxWidth().height(132.dp)) {
+            val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+            listOf(0.25f, 0.55f, 0.95f).forEach { yFrac ->
+                val y = size.height * yFrac
+                drawLine(
+                    color = Color(0x2894A3B8),
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = 2f,
+                    pathEffect = dash
+                )
+            }
+
+            val groupW = size.width / buckets.size.toFloat()
+            val barW = (groupW * 0.24f).coerceIn(10f, 26f)
+            val gap = (barW * 0.28f).coerceAtLeast(4f)
+            val baseLineY = size.height * 0.95f
+            val chartH = size.height * 0.85f
+
+            buckets.forEachIndexed { idx, b ->
+                val centerX = groupW * idx + groupW / 2f
+                val doneH = (b.completedCount.toFloat() / maxVal.toFloat()) * chartH
+                val failH = (b.failedCount.toFloat() / maxVal.toFloat()) * chartH
+
+                // Subtle stub when 0 so baseline looks crisp
+                val doneBarH = if (b.completedCount > 0) doneH.coerceAtLeast(10f) else 4f
+                val failBarH = if (b.failedCount > 0) failH.coerceAtLeast(10f) else 4f
+
+                drawRoundRect(
+                    color = if (b.completedCount > 0) GreenAccent else Color(0x334ADE80),
+                    topLeft = Offset(centerX - barW - gap / 2f, baseLineY - doneBarH),
+                    size = Size(barW, doneBarH),
+                    cornerRadius = CornerRadius(6f, 6f)
+                )
+                drawRoundRect(
+                    color = if (b.failedCount > 0) RedUrgent else Color(0x33EF4444),
+                    topLeft = Offset(centerX + gap / 2f, baseLineY - failBarH),
+                    size = Size(barW, failBarH),
+                    cornerRadius = CornerRadius(6f, 6f)
+                )
+            }
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            buckets.forEach { b ->
+                Text(
+                    text = b.label,
+                    color = if (b.isCurrent) TealAccent else TextMuted,
+                    fontSize = 10.sp,
+                    fontWeight = if (b.isCurrent) FontWeight.ExtraBold else FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }
