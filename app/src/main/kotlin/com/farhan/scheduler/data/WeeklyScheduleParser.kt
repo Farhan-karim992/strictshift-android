@@ -39,7 +39,13 @@ object WeeklyScheduleParser {
                 when {
                     name.endsWith(".pdf") || mime.contains("pdf") -> extractPdfText(context, stream)
                     name.endsWith(".docx") || mime.contains("wordprocessingml") -> extractDocxText(stream)
-                    else -> stream.bufferedReader(Charsets.UTF_8).readText()
+                    else -> {
+                        val bytes = stream.readBytes()
+                        if (looksBinaryBytes(bytes)) {
+                            error("That file looks binary. Pick a .pdf, .txt, .csv, .ics, or .docx schedule file.")
+                        }
+                        bytes.toString(Charsets.UTF_8)
+                    }
                 }
             } ?: error("Could not read the selected file.")
 
@@ -49,6 +55,18 @@ object WeeklyScheduleParser {
             }
             doc
         }
+    }
+
+    private fun looksBinaryBytes(bytes: ByteArray): Boolean {
+        if (bytes.isEmpty()) return false
+        if (bytes.size >= 4 && bytes[0] == 0x89.toByte() && bytes[1] == 'P'.code.toByte()) return true
+        val sampleLen = minOf(bytes.size, 2048)
+        var weird = 0
+        for (i in 0 until sampleLen) {
+            val b = bytes[i].toInt() and 0xFF
+            if (b == 0 || (b < 32 && b != 9 && b != 10 && b != 13)) weird++
+        }
+        return weird * 10 > sampleLen
     }
 
     fun parseFromUri(context: Context, uri: Uri, displayName: String? = null): Result<List<WeeklyScheduleItem>> {
@@ -752,11 +770,12 @@ object WeeklyScheduleParser {
                 val (startMin, rangeDur) = extractTimeRange(seg)
                 val explicitDur = parseDurationMinutes(seg)
                 val dur = (explicitDur ?: rangeDur ?: 25).coerceIn(5, 180)
-                val cleanTitle = cleanTaskTitle(seg)
-                if (cleanTitle.isEmpty()) continue
-                for (d in lineDays) {
-                    out.add(WeeklyScheduleItem(baseId + seq++, d, cleanTitle, dur, startMin))
-                }
+            val cleanTitle = cleanTaskTitle(seg)
+            if (cleanTitle.isEmpty() || cleanTitle.contains('\uFFFD')) continue
+            for (d in lineDays) {
+                if (out.size >= 250) return out
+                out.add(WeeklyScheduleItem(baseId + seq++, d, cleanTitle, dur, startMin))
+            }
             }
         }
         return out

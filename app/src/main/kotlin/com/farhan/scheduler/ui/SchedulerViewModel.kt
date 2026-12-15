@@ -29,7 +29,9 @@ import com.farhan.scheduler.data.formatClock
 import com.farhan.scheduler.data.parseBatchTaskLines
 import com.farhan.scheduler.data.pickBossRoast
 import com.farhan.scheduler.data.sortTasksByUrgency
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -656,20 +658,29 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun importWeeklyFile(uri: Uri, displayName: String?) {
-        val result = WeeklyScheduleParser.parseDocumentFromUri(getApplication(), uri, displayName)
-        result.onSuccess { doc ->
-            applyImportedDocument(doc)
-        }.onFailure { err ->
-            _ui.update { it.copy(toastMessage = err.message ?: "Could not read file") }
+        _ui.update { it.copy(toastMessage = "Reading PDF / schedule file...") }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                WeeklyScheduleParser.parseDocumentFromUri(getApplication(), uri, displayName)
+            }
+            result.onSuccess { doc ->
+                applyImportedDocument(doc)
+            }.onFailure { err ->
+                _ui.update { it.copy(toastMessage = err.message ?: "Could not read file") }
+            }
         }
     }
 
     fun loadBuiltinPythonAiPlan() {
-        val result = WeeklyScheduleParser.parseBuiltinPythonAiPlan(getApplication())
-        result.onSuccess { doc ->
-            applyImportedDocument(doc)
-        }.onFailure { err ->
-            _ui.update { it.copy(toastMessage = err.message ?: "Could not load built-in plan") }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                WeeklyScheduleParser.parseBuiltinPythonAiPlan(getApplication())
+            }
+            result.onSuccess { doc ->
+                applyImportedDocument(doc)
+            }.onFailure { err ->
+                _ui.update { it.copy(toastMessage = err.message ?: "Could not load built-in plan") }
+            }
         }
     }
 
