@@ -48,6 +48,122 @@ data class RoadmapPlan(
     val days: List<RoadmapDay> = emptyList()
 )
 
+enum class TaskOutcomeType {
+    COMPLETED_ON_TIME,
+    COMPLETED_LATE,
+    FAILED;
+
+    companion object {
+        fun fromName(raw: String): TaskOutcomeType =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: FAILED
+    }
+}
+
+data class TaskOutcomeEvent(
+    val id: Long,
+    val taskTitle: String,
+    val outcome: TaskOutcomeType,
+    val timestampMs: Long
+)
+
+data class TaskMissStat(
+    val taskTitle: String,
+    val completedCount: Int,
+    val onTimeCount: Int,
+    val failedCount: Int
+)
+
+data class PeriodReport(
+    val daysWindow: Int,
+    val completedCount: Int,
+    val onTimeCount: Int,
+    val lateCount: Int,
+    val failedCount: Int,
+    val completionRatePct: Int,
+    val mostMissed: TaskMissStat?,
+    val leastMissed: TaskMissStat?,
+    val taskStats: List<TaskMissStat>,
+    val bossVerdict: String
+)
+
+fun computePeriodReport(
+    events: List<TaskOutcomeEvent>,
+    daysWindow: Int,
+    nowMs: Long = System.currentTimeMillis()
+): PeriodReport {
+    val calCutoff = Calendar.getInstance().apply {
+        timeInMillis = nowMs
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+        add(Calendar.DAY_OF_YEAR, -(daysWindow - 1).coerceAtLeast(0))
+    }
+    val cutoffMs = calCutoff.timeInMillis
+    val windowEvents = events.filter { it.timestampMs in cutoffMs..nowMs }
+
+    val onTimeCount = windowEvents.count { it.outcome == TaskOutcomeType.COMPLETED_ON_TIME }
+    val lateCount = windowEvents.count { it.outcome == TaskOutcomeType.COMPLETED_LATE }
+    val completedCount = onTimeCount + lateCount
+    val failedCount = windowEvents.count { it.outcome == TaskOutcomeType.FAILED }
+    val total = completedCount + failedCount
+    val rate = if (total > 0) ((completedCount * 100f) / total).roundToInt() else 0
+
+    val grouped = windowEvents
+        .filter { it.taskTitle.isNotBlank() }
+        .groupBy { it.taskTitle.trim().lowercase(Locale.getDefault()) }
+
+    val stats = grouped.values.map { list ->
+        val displayTitle = list.last().taskTitle.trim()
+        val doneOnTime = list.count { it.outcome == TaskOutcomeType.COMPLETED_ON_TIME }
+        val doneLate = list.count { it.outcome == TaskOutcomeType.COMPLETED_LATE }
+        val failed = list.count { it.outcome == TaskOutcomeType.FAILED }
+        TaskMissStat(
+            taskTitle = displayTitle,
+            completedCount = doneOnTime + doneLate,
+            onTimeCount = doneOnTime,
+            failedCount = failed
+        )
+    }.sortedWith(
+        compareByDescending<TaskMissStat> { it.failedCount }
+            .thenByDescending { it.completedCount }
+            .thenBy { it.taskTitle.lowercase(Locale.getDefault()) }
+    )
+
+    val mostMissed = stats
+        .filter { it.failedCount > 0 }
+        .maxWithOrNull(
+            compareBy<TaskMissStat> { it.failedCount }
+                .thenBy { -it.completedCount }
+        )
+
+    val leastMissed = stats.minWithOrNull(
+        compareBy<TaskMissStat> { it.failedCount }
+            .thenByDescending { it.completedCount }
+    )
+
+    val verdict = when {
+        total == 0 -> "No completed or failed tasks recorded in the last $daysWindow days yet. Finish or skip a task to start tracking!"
+        rate >= 85 && failedCount == 0 -> "Locked in! $completedCount completed with 0 failures over ${daysWindow}d. Keep that streak untouchable."
+        rate >= 70 -> "Solid ${daysWindow}d consistency ($rate% completion). Tighten focus on \"${mostMissed?.taskTitle?.take(36) ?: "slipped slots"}\"."
+        rate >= 40 -> "Too many excuses in the last ${daysWindow}d — $failedCount failed vs $completedCount done. Stop dodging \"${mostMissed?.taskTitle?.take(36) ?: "hard tasks"}\"!"
+        else -> "Boss alert: $failedCount failed vs $completedCount completed in ${daysWindow}d ($rate%). Reset and finish what you start!"
+    }
+
+    return PeriodReport(
+        daysWindow = daysWindow,
+        completedCount = completedCount,
+        onTimeCount = onTimeCount,
+        lateCount = lateCount,
+        failedCount = failedCount,
+        completionRatePct = rate,
+        mostMissed = mostMissed,
+        leastMissed = leastMissed,
+        taskStats = stats,
+        bossVerdict = verdict
+    )
+}
+
 val ORDERED_WEEK_DAYS = listOf(
     Calendar.MONDAY,
     Calendar.TUESDAY,

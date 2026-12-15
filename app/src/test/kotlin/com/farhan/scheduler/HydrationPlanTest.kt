@@ -4,11 +4,14 @@ import com.farhan.scheduler.data.BossUrgency
 import com.farhan.scheduler.data.Climate
 import com.farhan.scheduler.data.SchedulerSettings
 import com.farhan.scheduler.data.TaskItem
+import com.farhan.scheduler.data.TaskOutcomeEvent
+import com.farhan.scheduler.data.TaskOutcomeType
 import com.farhan.scheduler.data.WeeklyScheduleParser
 import com.farhan.scheduler.data.assignBossTimeSlots
 import com.farhan.scheduler.data.computeBossStatus
 import com.farhan.scheduler.data.computeDeadlineMs
 import com.farhan.scheduler.data.computeHydrationPlan
+import com.farhan.scheduler.data.computePeriodReport
 import com.farhan.scheduler.data.defaultTinySteps
 import com.farhan.scheduler.data.formatClock
 import com.farhan.scheduler.data.isSameDay
@@ -385,5 +388,50 @@ class HydrationPlanTest {
             globalRules = roadmap.globalRules
         )
         assertTrue(roast.body.contains("Rule check", ignoreCase = true))
+    }
+
+    @Test
+    fun weeklyAndMonthlyReportsTrackCompletedFailedAndMostLeastMissedTasks() {
+        val now = 1_765_000_000_000L
+        val dayMs = 24L * 3_600_000L
+        val events = listOf(
+            // Within 7 days: DSA failed 3x, completed 1x; Build failed 1x, completed 2x; Daily Log completed 3x (0 failed)
+            TaskOutcomeEvent(1L, "DSA block", TaskOutcomeType.FAILED, now - 1 * dayMs),
+            TaskOutcomeEvent(2L, "DSA block", TaskOutcomeType.FAILED, now - 2 * dayMs),
+            TaskOutcomeEvent(3L, "DSA block", TaskOutcomeType.FAILED, now - 3 * dayMs),
+            TaskOutcomeEvent(4L, "DSA block", TaskOutcomeType.COMPLETED_ON_TIME, now - 3 * dayMs),
+            TaskOutcomeEvent(5L, "Build block", TaskOutcomeType.FAILED, now - 2 * dayMs),
+            TaskOutcomeEvent(6L, "Build block", TaskOutcomeType.COMPLETED_ON_TIME, now - 2 * dayMs),
+            TaskOutcomeEvent(7L, "Build block", TaskOutcomeType.COMPLETED_LATE, now - 1 * dayMs),
+            TaskOutcomeEvent(8L, "Daily log", TaskOutcomeType.COMPLETED_ON_TIME, now - 1 * dayMs),
+            TaskOutcomeEvent(9L, "Daily log", TaskOutcomeType.COMPLETED_ON_TIME, now - 2 * dayMs),
+            TaskOutcomeEvent(10L, "Daily log", TaskOutcomeType.COMPLETED_ON_TIME, now - 4 * dayMs),
+            // Older than 7 days, inside 30 days: Learn block failed 5x!
+            TaskOutcomeEvent(11L, "Learn block", TaskOutcomeType.FAILED, now - 12 * dayMs),
+            TaskOutcomeEvent(12L, "Learn block", TaskOutcomeType.FAILED, now - 13 * dayMs),
+            TaskOutcomeEvent(13L, "Learn block", TaskOutcomeType.FAILED, now - 14 * dayMs),
+            TaskOutcomeEvent(14L, "Learn block", TaskOutcomeType.FAILED, now - 15 * dayMs),
+            TaskOutcomeEvent(15L, "Learn block", TaskOutcomeType.FAILED, now - 16 * dayMs),
+            // Older than 30 days (excluded from Monthly too)
+            TaskOutcomeEvent(16L, "Old task", TaskOutcomeType.FAILED, now - 40 * dayMs)
+        )
+
+        val weekly = computePeriodReport(events, daysWindow = 7, nowMs = now)
+        assertEquals(6, weekly.completedCount)
+        assertEquals(4, weekly.failedCount)
+        assertEquals(5, weekly.onTimeCount)
+        assertEquals(1, weekly.lateCount)
+        assertEquals("DSA block", weekly.mostMissed?.taskTitle)
+        assertEquals(3, weekly.mostMissed?.failedCount)
+        assertEquals("Daily log", weekly.leastMissed?.taskTitle)
+        assertEquals(0, weekly.leastMissed?.failedCount)
+
+        val monthly = computePeriodReport(events, daysWindow = 30, nowMs = now)
+        assertEquals(6, monthly.completedCount)
+        assertEquals(9, monthly.failedCount)
+        assertEquals("Learn block", monthly.mostMissed?.taskTitle)
+        assertEquals(5, monthly.mostMissed?.failedCount)
+        assertEquals("Daily log", monthly.leastMissed?.taskTitle)
+        assertEquals(0, monthly.leastMissed?.failedCount)
     }
 }

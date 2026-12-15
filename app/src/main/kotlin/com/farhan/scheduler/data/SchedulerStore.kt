@@ -18,7 +18,8 @@ data class PersistedSnapshot(
     val skippedToday: Int,
     val lastWaterAtMs: Long,
     val weeklySchedule: List<WeeklyScheduleItem>,
-    val roadmapPlan: RoadmapPlan? = null
+    val roadmapPlan: RoadmapPlan? = null,
+    val taskHistory: List<TaskOutcomeEvent> = emptyList()
 )
 
 class SchedulerStore(context: Context) {
@@ -76,7 +77,8 @@ class SchedulerStore(context: Context) {
             skippedToday = prefs.getInt("skipped_today", 0),
             lastWaterAtMs = prefs.getLong("last_water_ms", System.currentTimeMillis()),
             weeklySchedule = loadWeeklySchedule(),
-            roadmapPlan = loadRoadmapPlan()
+            roadmapPlan = loadRoadmapPlan(),
+            taskHistory = loadTaskHistory()
         )
     }
 
@@ -341,6 +343,10 @@ class SchedulerStore(context: Context) {
         saveTasks(updated)
         if (target != null) {
             recordTaskCompletion(onTime)
+            recordTaskOutcome(
+                title = target.title,
+                outcome = if (onTime) TaskOutcomeType.COMPLETED_ON_TIME else TaskOutcomeType.COMPLETED_LATE
+            )
             resetHarassStrikes()
             setTimerRunning(false)
         }
@@ -368,9 +374,66 @@ class SchedulerStore(context: Context) {
         if (result.missedTask != null) {
             saveTasks(result.tasks)
             prefs.edit().putInt("skipped_today", prefs.getInt("skipped_today", 0) + 1).apply()
+            recordTaskOutcome(
+                title = result.missedTask.title,
+                outcome = TaskOutcomeType.FAILED,
+                timestampMs = nowMs
+            )
             setTimerRunning(false)
         }
         return result
+    }
+
+    fun recordTaskOutcome(
+        title: String,
+        outcome: TaskOutcomeType,
+        timestampMs: Long = System.currentTimeMillis()
+    ) {
+        val clean = title.trim()
+        if (clean.isEmpty()) return
+        val cutoff = timestampMs - 65L * 24L * 3_600_000L
+        val existing = loadTaskHistory().filter { it.timestampMs >= cutoff }
+        val next = (existing + TaskOutcomeEvent(
+            id = timestampMs + existing.size,
+            taskTitle = clean,
+            outcome = outcome,
+            timestampMs = timestampMs
+        )).takeLast(1000)
+        saveTaskHistory(next)
+    }
+
+    fun saveTaskHistory(events: List<TaskOutcomeEvent>) {
+        val arr = JSONArray()
+        for (e in events) {
+            arr.put(
+                JSONObject()
+                    .put("id", e.id)
+                    .put("taskTitle", e.taskTitle)
+                    .put("outcome", e.outcome.name)
+                    .put("timestampMs", e.timestampMs)
+            )
+        }
+        prefs.edit().putString("task_history_json", arr.toString()).apply()
+    }
+
+    fun loadTaskHistory(): List<TaskOutcomeEvent> {
+        val raw = prefs.getString("task_history_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(
+                        TaskOutcomeEvent(
+                            id = o.optLong("id", i.toLong()),
+                            taskTitle = o.optString("taskTitle", ""),
+                            outcome = TaskOutcomeType.fromName(o.optString("outcome", "FAILED")),
+                            timestampMs = o.optLong("timestampMs", 0L)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     fun extendTaskDeadline(taskId: Long, extraMinutes: Int = 15): List<TaskItem> {

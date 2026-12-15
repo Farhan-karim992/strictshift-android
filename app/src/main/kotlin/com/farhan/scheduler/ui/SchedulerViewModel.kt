@@ -17,6 +17,7 @@ import com.farhan.scheduler.data.RoadmapPlan
 import com.farhan.scheduler.data.SchedulerSettings
 import com.farhan.scheduler.data.SchedulerStore
 import com.farhan.scheduler.data.TaskItem
+import com.farhan.scheduler.data.TaskOutcomeEvent
 import com.farhan.scheduler.data.WeeklyScheduleItem
 import com.farhan.scheduler.data.WeeklyScheduleParser
 import com.farhan.scheduler.data.assignBossTimeSlots
@@ -40,7 +41,7 @@ import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.Locale
 
-enum class AppTab { NOW, PLAN, WATER }
+enum class AppTab { NOW, PLAN, REPORT, WATER }
 
 data class SchedulerUiState(
     val currentTab: AppTab = AppTab.NOW,
@@ -58,6 +59,8 @@ data class SchedulerUiState(
     val selectedWeekDay: Int = Calendar.getInstance().get(Calendar.DAY_OF_WEEK),
     val roadmapPlan: RoadmapPlan? = null,
     val roadmapRollFromNow: Boolean = true,
+    val taskHistory: List<TaskOutcomeEvent> = emptyList(),
+    val reportDaysWindow: Int = 7,
     val lastWaterAtMs: Long = System.currentTimeMillis(),
     val nowMs: Long = System.currentTimeMillis(),
     val use24Hour: Boolean = false,
@@ -148,6 +151,7 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
                 lastBossAngryNote = angryNote,
                 weeklySchedule = snap.weeklySchedule,
                 roadmapPlan = snap.roadmapPlan,
+                taskHistory = snap.taskHistory,
                 lastWaterAtMs = snap.lastWaterAtMs,
                 nowMs = now,
                 timerTaskId = active?.id,
@@ -220,6 +224,10 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectTab(tab: AppTab) {
         _ui.update { it.copy(currentTab = tab) }
+    }
+
+    fun selectReportPeriod(daysWindow: Int) {
+        _ui.update { it.copy(reportDaysWindow = if (daysWindow >= 30) 30 else 7) }
     }
 
     fun toggleSteps() {
@@ -312,6 +320,7 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 tasks = res.tasks,
                 skippedToday = snap.skippedToday,
+                taskHistory = snap.taskHistory,
                 lastBossAngryNote = "${res.roastHeadline}\n${res.roastBody}",
                 timerRunning = false,
                 timerTaskId = nextActive?.id,
@@ -354,19 +363,25 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
         val activeNext = promoted.firstOrNull { it.isActive && !it.isDone }
         val nextTotal = if (activeNext != null) (activeNext.estMinutes * 60).coerceAtLeast(60) else 900
         val nextRem = if (activeNext != null) (nextTotal - activeNext.elapsedSeconds).coerceAtLeast(60) else 900
+        val finishedRoadmapDay = nextOpen == null && cur.roadmapPlan != null
         _ui.update {
             it.copy(
                 tasks = promoted,
                 onTimeDoneToday = snap.onTimeDoneToday,
                 lateDoneToday = snap.lateDoneToday,
                 skippedToday = snap.skippedToday,
+                taskHistory = snap.taskHistory,
                 lastBossAngryNote = null,
                 timerRunning = false,
                 timerTaskId = activeNext?.id,
                 timerTotalSec = nextTotal,
                 timerRemainingSec = nextRem,
                 timerElapsedSessionSec = 0,
-                toastMessage = if (onTime) "On-time delivery ✓ Next Boss slot ready" else "Done (past slot) ✓ Onto next slot"
+                toastMessage = when {
+                    finishedRoadmapDay -> "🎉 Day ${cur.roadmapPlan?.currentDayNumber} cleared! Advance in Plan."
+                    onTime -> "On-time delivery ✓ Next Boss slot ready"
+                    else -> "Done (past slot) ✓ Onto next slot"
+                }
             )
         }
     }

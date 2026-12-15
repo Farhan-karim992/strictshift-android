@@ -64,6 +64,7 @@ import com.farhan.scheduler.data.Climate
 import com.farhan.scheduler.data.ORDERED_WEEK_DAYS
 import com.farhan.scheduler.data.TaskItem
 import com.farhan.scheduler.data.computeBossStatus
+import com.farhan.scheduler.data.computePeriodReport
 import com.farhan.scheduler.data.dayFullLabel
 import com.farhan.scheduler.data.dayShortLabel
 import com.farhan.scheduler.data.formatClock
@@ -176,6 +177,13 @@ fun FarhanSchedulerApp(vm: SchedulerViewModel = viewModel()) {
                     colors = itemColors
                 )
                 NavigationBarItem(
+                    selected = state.currentTab == AppTab.REPORT,
+                    onClick = { vm.selectTab(AppTab.REPORT) },
+                    icon = { Text("📊", fontSize = 18.sp) },
+                    label = { Text("Report") },
+                    colors = itemColors
+                )
+                NavigationBarItem(
                     selected = state.currentTab == AppTab.WATER,
                     onClick = { vm.selectTab(AppTab.WATER) },
                     icon = { Text("💧", fontSize = 18.sp) },
@@ -218,13 +226,14 @@ fun FarhanSchedulerApp(vm: SchedulerViewModel = viewModel()) {
                 }
             }
 
-            if (state.currentTab != AppTab.WATER) {
+            if (state.currentTab != AppTab.WATER && state.currentTab != AppTab.REPORT) {
                 BossBriefingBanner(state = state, vm = vm)
             }
 
             when (state.currentTab) {
                 AppTab.NOW -> NowScreen(state = state, vm = vm)
                 AppTab.PLAN -> PlanScreen(state = state, vm = vm)
+                AppTab.REPORT -> ReportScreen(state = state, vm = vm)
                 AppTab.WATER -> WaterScreen(state = state, vm = vm)
             }
         }
@@ -1167,6 +1176,167 @@ private fun WaterScreen(state: SchedulerUiState, vm: SchedulerViewModel) {
                     colors = ButtonDefaults.buttonColors(containerColor = TealAccent, contentColor = Color(0xFF042F2E))
                 ) {
                     Text("Apply & Schedule Alarms", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReportScreen(state: SchedulerUiState, vm: SchedulerViewModel) {
+    val report = computePeriodReport(state.taskHistory, state.reportDaysWindow, state.nowMs)
+    val weeklyQuick = computePeriodReport(state.taskHistory, 7, state.nowMs)
+    val monthlyQuick = computePeriodReport(state.taskHistory, 30, state.nowMs)
+    val periodLabel = if (state.reportDaysWindow >= 30) "Monthly Report (30 Days)" else "Weekly Report (7 Days)"
+
+    Surface(shape = RoundedCornerShape(20.dp), color = CardBg, modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("📊 Boss Performance Report", color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(periodLabel, color = SkyAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (report.completionRatePct >= 70) GreenAccent.copy(alpha = 0.2f) else RedUrgent.copy(alpha = 0.2f)
+                ) {
+                    Text(
+                        text = "${report.completionRatePct}% win rate",
+                        color = if (report.completionRatePct >= 70) GreenAccent else RedUrgent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val isWeek = state.reportDaysWindow < 30
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isWeek) TealAccent.copy(alpha = 0.24f) else SoftBg,
+                    modifier = Modifier.weight(1f).clickable { vm.selectReportPeriod(7) }
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Weekly (7d)", color = if (isWeek) TealAccent else TextMain, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("${weeklyQuick.completedCount}✓ · ${weeklyQuick.failedCount}✕", color = TextMuted, fontSize = 11.sp)
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (!isWeek) SkyAccent.copy(alpha = 0.24f) else SoftBg,
+                    modifier = Modifier.weight(1f).clickable { vm.selectReportPeriod(30) }
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Monthly (30d)", color = if (!isWeek) SkyAccent else TextMain, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("${monthlyQuick.completedCount}✓ · ${monthlyQuick.failedCount}✕", color = TextMuted, fontSize = 11.sp)
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (report.failedCount > report.completedCount) RedUrgent.copy(alpha = 0.16f) else SoftBg,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "🤬 Boss Verdict: ${report.bossVerdict}",
+                    color = if (report.failedCount > report.completedCount) Color(0xFFFECACA) else TextMain,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
+    }
+
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Surface(shape = RoundedCornerShape(18.dp), color = CardBg, modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("COMPLETED", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("${report.completedCount}", color = GreenAccent, fontSize = 34.sp, fontWeight = FontWeight.Black)
+                Text("${report.onTimeCount} on time · ${report.lateCount} late", color = TextMuted, fontSize = 11.sp)
+            }
+        }
+        Surface(shape = RoundedCornerShape(18.dp), color = CardBg, modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("FAILED / MISSED", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("${report.failedCount}", color = RedUrgent, fontSize = 34.sp, fontWeight = FontWeight.Black)
+                Text("skipped or deadline blown", color = TextMuted, fontSize = 11.sp)
+            }
+        }
+    }
+
+    Surface(shape = RoundedCornerShape(20.dp), color = CardBg, modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Miss Spotlight", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+
+            Surface(shape = RoundedCornerShape(14.dp), color = RedUrgent.copy(alpha = 0.14f), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("🔥 Task Missed the Most", color = RedUrgent, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                    val most = report.mostMissed
+                    if (most == null) {
+                        Text("None! Zero missed tasks in this window.", color = GreenAccent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    } else {
+                        Text(most.taskTitle, color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text("${most.failedCount} failed · ${most.completedCount} completed", color = Color(0xFFFECACA), fontSize = 12.sp)
+                    }
+                }
+            }
+
+            Surface(shape = RoundedCornerShape(14.dp), color = TealAccent.copy(alpha = 0.13f), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("🏆 Task Missed the Least", color = TealAccent, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                    val least = report.leastMissed
+                    if (least == null) {
+                        Text("No tasks tracked yet in this period.", color = TextMuted, fontSize = 13.sp)
+                    } else {
+                        Text(least.taskTitle, color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        val singleNote = if (report.taskStats.size == 1) " · only 1 task tracked so far" else ""
+                        Text("${least.failedCount} failed · ${least.completedCount} completed$singleNote", color = TextMuted, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+
+    Surface(shape = RoundedCornerShape(20.dp), color = CardBg, modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Per-Task Breakdown (${report.taskStats.size})", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            if (report.taskStats.isEmpty()) {
+                Text(
+                    text = "Complete or skip tasks on Now / Plan to build your Weekly & Monthly Boss scorecard.",
+                    color = TextMuted,
+                    fontSize = 12.sp
+                )
+            } else {
+                report.taskStats.take(20).forEach { stat ->
+                    Surface(shape = RoundedCornerShape(12.dp), color = SoftBg, modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stat.taskTitle,
+                                color = TextMain,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f).padding(end = 10.dp)
+                            )
+                            Text(
+                                text = "${stat.completedCount}✓  ${stat.failedCount}✕",
+                                color = if (stat.failedCount > stat.completedCount) RedUrgent else GreenAccent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                softWrap = false
+                            )
+                        }
+                    }
                 }
             }
         }
