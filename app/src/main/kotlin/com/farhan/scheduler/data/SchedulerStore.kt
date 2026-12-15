@@ -17,7 +17,8 @@ data class PersistedSnapshot(
     val lateDoneToday: Int,
     val skippedToday: Int,
     val lastWaterAtMs: Long,
-    val weeklySchedule: List<WeeklyScheduleItem>
+    val weeklySchedule: List<WeeklyScheduleItem>,
+    val roadmapPlan: RoadmapPlan? = null
 )
 
 class SchedulerStore(context: Context) {
@@ -74,7 +75,8 @@ class SchedulerStore(context: Context) {
             lateDoneToday = prefs.getInt("late_done_today", 0),
             skippedToday = prefs.getInt("skipped_today", 0),
             lastWaterAtMs = prefs.getLong("last_water_ms", System.currentTimeMillis()),
-            weeklySchedule = loadWeeklySchedule()
+            weeklySchedule = loadWeeklySchedule(),
+            roadmapPlan = loadRoadmapPlan()
         )
     }
 
@@ -203,6 +205,102 @@ class SchedulerStore(context: Context) {
 
     fun wasWeeklyAppliedToday(): Boolean = prefs.getString("weekly_applied_date", "") == todayKey()
 
+    fun saveRoadmapPlan(plan: RoadmapPlan?) {
+        if (plan == null) {
+            prefs.edit().remove("roadmap_plan_json").apply()
+            return
+        }
+        val obj = JSONObject()
+            .put("title", plan.title)
+            .put("currentDayNumber", plan.currentDayNumber)
+        val rulesArr = JSONArray()
+        plan.globalRules.forEach { rulesArr.put(it) }
+        obj.put("globalRules", rulesArr)
+
+        val daysArr = JSONArray()
+        for (d in plan.days) {
+            val dObj = JSONObject()
+                .put("dayNumber", d.dayNumber)
+                .put("weekNumber", d.weekNumber)
+                .put("title", d.title)
+                .put("dayOfWeek", d.dayOfWeek)
+                .put("isHalfDay", d.isHalfDay)
+                .put("dontRule", d.dontRule)
+            val bArr = JSONArray()
+            for (b in d.blocks) {
+                val bObj = JSONObject()
+                    .put("id", b.id)
+                    .put("title", b.title)
+                    .put("estMinutes", b.estMinutes)
+                if (b.preferredStartMin != null) bObj.put("preferredStartMin", b.preferredStartMin)
+                val sArr = JSONArray()
+                b.tinySteps.forEach { sArr.put(it) }
+                bObj.put("tinySteps", sArr)
+                bArr.put(bObj)
+            }
+            dObj.put("blocks", bArr)
+            daysArr.put(dObj)
+        }
+        obj.put("days", daysArr)
+        prefs.edit().putString("roadmap_plan_json", obj.toString()).apply()
+    }
+
+    fun loadRoadmapPlan(): RoadmapPlan? {
+        val raw = prefs.getString("roadmap_plan_json", null) ?: return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            val rulesArr = obj.optJSONArray("globalRules") ?: JSONArray()
+            val rules = buildList {
+                for (i in 0 until rulesArr.length()) add(rulesArr.getString(i))
+            }
+            val daysArr = obj.optJSONArray("days") ?: JSONArray()
+            val days = buildList {
+                for (i in 0 until daysArr.length()) {
+                    val dObj = daysArr.getJSONObject(i)
+                    val bArr = dObj.optJSONArray("blocks") ?: JSONArray()
+                    val blocks = buildList {
+                        for (j in 0 until bArr.length()) {
+                            val bObj = bArr.getJSONObject(j)
+                            val sArr = bObj.optJSONArray("tinySteps") ?: JSONArray()
+                            val steps = buildList {
+                                for (k in 0 until sArr.length()) add(sArr.getString(k))
+                            }
+                            val startMin = if (bObj.has("preferredStartMin") && !bObj.isNull("preferredStartMin")) {
+                                bObj.getInt("preferredStartMin")
+                            } else null
+                            add(
+                                RoadmapBlock(
+                                    id = bObj.getLong("id"),
+                                    title = bObj.getString("title"),
+                                    estMinutes = bObj.optInt("estMinutes", 60),
+                                    preferredStartMin = startMin,
+                                    tinySteps = steps
+                                )
+                            )
+                        }
+                    }
+                    add(
+                        RoadmapDay(
+                            dayNumber = dObj.getInt("dayNumber"),
+                            weekNumber = dObj.optInt("weekNumber", 1),
+                            title = dObj.getString("title"),
+                            dayOfWeek = dObj.optInt("dayOfWeek", 2),
+                            isHalfDay = dObj.optBoolean("isHalfDay", false),
+                            dontRule = dObj.optString("dontRule", ""),
+                            blocks = blocks
+                        )
+                    )
+                }
+            }
+            if (days.isEmpty()) null else RoadmapPlan(
+                title = obj.optString("title", "Prep Roadmap"),
+                currentDayNumber = obj.optInt("currentDayNumber", 1),
+                globalRules = rules,
+                days = days
+            )
+        }.getOrNull()
+    }
+
     fun setTimerRunning(running: Boolean) {
         prefs.edit().putBoolean("timer_running", running).apply()
     }
@@ -256,13 +354,16 @@ class SchedulerStore(context: Context) {
     ): MissedRescheduleResult {
         val snap = load()
         val strike = bumpHarassStrike()
+        val activeDay = snap.roadmapPlan?.let { p -> p.days.firstOrNull { it.dayNumber == p.currentDayNumber } }
         val result = rescheduleMissedTaskIntoAvailableSlot(
             tasks = snap.tasks,
             missedTaskId = taskId,
             settings = snap.settings,
             strikeCount = strike,
             nowMs = nowMs,
-            use24Hour = use24Hour
+            use24Hour = use24Hour,
+            activeDontRule = activeDay?.dontRule.orEmpty(),
+            globalRules = snap.roadmapPlan?.globalRules.orEmpty()
         )
         if (result.missedTask != null) {
             saveTasks(result.tasks)

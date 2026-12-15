@@ -11,12 +11,16 @@ import com.farhan.scheduler.audio.BrownNoisePlayer
 import com.farhan.scheduler.data.Climate
 import com.farhan.scheduler.data.HydrationPlan
 import com.farhan.scheduler.data.ORDERED_WEEK_DAYS
+import com.farhan.scheduler.data.ParsedScheduleDocument
+import com.farhan.scheduler.data.RoadmapDay
+import com.farhan.scheduler.data.RoadmapPlan
 import com.farhan.scheduler.data.SchedulerSettings
 import com.farhan.scheduler.data.SchedulerStore
 import com.farhan.scheduler.data.TaskItem
 import com.farhan.scheduler.data.WeeklyScheduleItem
 import com.farhan.scheduler.data.WeeklyScheduleParser
 import com.farhan.scheduler.data.assignBossTimeSlots
+import com.farhan.scheduler.data.buildRoadmapTinySteps
 import com.farhan.scheduler.data.computeDeadlineMs
 import com.farhan.scheduler.data.computeHydrationPlan
 import com.farhan.scheduler.data.dayFullLabel
@@ -50,6 +54,8 @@ data class SchedulerUiState(
     val lastBossAngryNote: String? = null,
     val weeklySchedule: List<WeeklyScheduleItem> = emptyList(),
     val selectedWeekDay: Int = Calendar.getInstance().get(Calendar.DAY_OF_WEEK),
+    val roadmapPlan: RoadmapPlan? = null,
+    val roadmapRollFromNow: Boolean = true,
     val lastWaterAtMs: Long = System.currentTimeMillis(),
     val nowMs: Long = System.currentTimeMillis(),
     val use24Hour: Boolean = false,
@@ -139,6 +145,7 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
                 skippedToday = snap.skippedToday,
                 lastBossAngryNote = angryNote,
                 weeklySchedule = snap.weeklySchedule,
+                roadmapPlan = snap.roadmapPlan,
                 lastWaterAtMs = snap.lastWaterAtMs,
                 nowMs = now,
                 timerTaskId = active?.id,
@@ -649,21 +656,192 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun importWeeklyFile(uri: Uri, displayName: String?) {
-        val result = WeeklyScheduleParser.parseFromUri(getApplication(), uri, displayName)
-        result.onSuccess { items ->
-            applyImportedWeeklySchedule(items)
+        val result = WeeklyScheduleParser.parseDocumentFromUri(getApplication(), uri, displayName)
+        result.onSuccess { doc ->
+            applyImportedDocument(doc)
         }.onFailure { err ->
-            _ui.update { it.copy(toastMessage = err.message ?: "Could not read weekly file") }
+            _ui.update { it.copy(toastMessage = err.message ?: "Could not read file") }
+        }
+    }
+
+    fun loadBuiltinPythonAiPlan() {
+        val result = WeeklyScheduleParser.parseBuiltinPythonAiPlan(getApplication())
+        result.onSuccess { doc ->
+            applyImportedDocument(doc)
+        }.onFailure { err ->
+            _ui.update { it.copy(toastMessage = err.message ?: "Could not load built-in plan") }
         }
     }
 
     fun importWeeklyText(rawText: String) {
-        val items = WeeklyScheduleParser.parseText(rawText)
-        if (items.isEmpty()) {
-            _ui.update { it.copy(toastMessage = "Couldn't find tasks. Try 'Monday: Standup 9am 30m'") }
+        val doc = WeeklyScheduleParser.parseDocument(rawText)
+        if (doc.roadmap == null && doc.weeklyItems.isEmpty()) {
+            _ui.update { it.copy(toastMessage = "Couldn't find tasks. Upload a PDF or paste schedule text.") }
             return
         }
-        applyImportedWeeklySchedule(items)
+        applyImportedDocument(doc)
+    }
+
+    private fun applyImportedDocument(doc: ParsedScheduleDocument) {
+        if (doc.roadmap != null) {
+            val plan = doc.roadmap
+            store.saveRoadmapPlan(plan)
+            store.saveWeeklySchedule(doc.weeklyItems)
+            loadRoadmapDayInternal(plan, plan.currentDayNumber, rollFromNow = shouldDefaultRollFromNow(plan, 1))
+            return
+        }
+        store.saveRoadmapPlan(null)
+        _ui.update { it.copy(roadmapPlan = null) }
+        applyImportedWeeklySchedule(doc.weeklyItems)
+    }
+
+    private fun shouldDefaultRollFromNow(plan: RoadmapPlan, dayNum: Int): Boolean {
+        val day = plan.days.firstOrNull { it.dayNumber == dayNum } ?: return true
+        val firstMin = day.blocks.firstOrNull()?.preferredStartMin ?: return true
+        val cal = Calendar.getInstance()
+        val nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        return nowMin > firstMin + 30
+    }
+
+    fun selectRoadmapDay(dayNumber: Int) {
+        val plan = _ui.value.roadmapPlan ?: return
+        val clamped = dayNumber.coerceIn(1, plan.days.maxOfOrNull { it.dayNumber } ?: 1)
+        val updatedPlan = plan.copy(currentDayNumber = clamped)
+        store.saveRoadmapPlan(updatedPlan)
+        loadRoadmapDayInternal(updatedPlan, clamped, rollFromNow = _ui.value.roadmapRollFromNow)
+    }
+
+    fun toggleRoadmapClockMode() {
+        val plan = _ui.value.roadmapPlan ?: return
+        val nextRoll = !_ui.value.roadmapRollFromNow
+        loadRoadmapDayInternal(plan, plan.currentDayNumber, rollFromNow = nextRoll)
+    }
+
+    private fun loadRoadmapDayInternal(plan: RoadmapPlan, dayNumber: Int, rollFromNow: Boolean) {
+        val day = plan.days.firstOrNull { it.dayNumber == dayNumber }
+            ?: plan.days.firstOrNull()
+            ?: return
+        val nowMs = System.currentTimeMillis()
+        val existing = _ui.value.tasks
+        val keptDoneAndLater = existing.filter { it.isDone || it.bucket != "TODAY" }
+        val baseId = System.currentTimeMillis()
+        val calBase = Calendar.getInstance().apply {
+            timeInMillis = nowMs
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+
+        val scheduledDayTasks = if (!rollFromNow && day.blocks.any { it.preferredStartMin != null }) {
+            val timed = mutableListOf<TaskItem>()
+            val flex = mutableListOf<TaskItem>()
+            day.blocks.forEachIndexed { idx, blk ->
+                val pMin = blk.preferredStartMin
+                val steps = buildRoadmapTinySteps(blk.title, blk.tinySteps)
+                if (pMin != null) {
+                    val startMs = (calBase.clone() as Calendar).apply {
+                        set(Calendar.HOUR_OF_DAY, pMin / 60)
+                        set(Calendar.MINUTE, pMin % 60)
+                    }.timeInMillis
+                    val endMs = startMs + blk.estMinutes * 60_000L
+                    if (endMs > nowMs + 5 * 60_000L) {
+                        timed.add(
+                            TaskItem(
+                                id = baseId + idx,
+                                title = blk.title,
+                                bucket = "TODAY",
+                                estMinutes = blk.estMinutes,
+                                slotStartAtMs = maxOf(nowMs, startMs),
+                                deadlineAtMs = endMs,
+                                tinySteps = steps
+                            )
+                        )
+                    } else {
+                        flex.add(
+                            TaskItem(
+                                id = baseId + idx,
+                                title = blk.title,
+                                bucket = "TODAY",
+                                estMinutes = blk.estMinutes,
+                                tinySteps = steps
+                            )
+                        )
+                    }
+                } else {
+                    flex.add(
+                        TaskItem(
+                            id = baseId + idx,
+                            title = blk.title,
+                            bucket = "TODAY",
+                            estMinutes = blk.estMinutes,
+                            tinySteps = steps
+                        )
+                    )
+                }
+            }
+            val flexStartAnchor = (timed.maxOfOrNull { it.deadlineAtMs } ?: nowMs) + 5 * 60_000L
+            val scheduledFlex = if (flex.isNotEmpty()) {
+                assignBossTimeSlots(
+                    tasks = flex,
+                    settings = _ui.value.settings,
+                    nowMs = flexStartAnchor,
+                    shuffleOrder = false,
+                    considerateBreaks = true,
+                    keepSameDay = true,
+                    prepLeadMinutes = 0
+                )
+            } else emptyList()
+            (timed + scheduledFlex).sortedBy { it.slotStartAtMs }
+                .mapIndexed { idx, t -> t.copy(isActive = (idx == 0)) }
+        } else {
+            val raw = day.blocks.mapIndexed { idx, blk ->
+                TaskItem(
+                    id = baseId + idx,
+                    title = blk.title,
+                    bucket = "TODAY",
+                    estMinutes = blk.estMinutes,
+                    tinySteps = buildRoadmapTinySteps(blk.title, blk.tinySteps)
+                )
+            }
+            assignBossTimeSlots(
+                tasks = raw,
+                settings = _ui.value.settings,
+                nowMs = nowMs + 5 * 60_000L,
+                shuffleOrder = false,
+                considerateBreaks = true,
+                keepSameDay = true,
+                prepLeadMinutes = 0
+            )
+        }
+
+        val updatedTasks = scheduledDayTasks + keptDoneAndLater
+        store.saveTasks(updatedTasks)
+        store.markWeeklyAppliedToday()
+        val ctx = getApplication<Application>()
+        ReminderScheduler.scheduleBossDeadlineAlarms(ctx, updatedTasks)
+        val firstOpen = updatedTasks.firstOrNull { it.bucket == "TODAY" && !it.isDone }
+        if (firstOpen != null) {
+            val waitMin = ((firstOpen.slotStartAtMs - nowMs).coerceAtLeast(0L) / 60_000L).toInt()
+            ReminderScheduler.scheduleMissedTaskNudge(ctx, firstOpen.title, waitMin + 5)
+        }
+        val active = updatedTasks.firstOrNull { it.isActive && !it.isDone }
+        val total = ((active?.estMinutes ?: 15) * 60).coerceAtLeast(60)
+        val dontBanner = day.dontRule.takeIf { it.isNotBlank() }?.let {
+            "📋 ${day.title}\n🚫 Boss Rule: $it"
+        }
+
+        _ui.update {
+            it.copy(
+                roadmapPlan = plan.copy(currentDayNumber = day.dayNumber),
+                roadmapRollFromNow = rollFromNow,
+                tasks = updatedTasks,
+                timerRunning = false,
+                timerTaskId = active?.id,
+                timerTotalSec = total,
+                timerRemainingSec = total,
+                lastBossAngryNote = dontBanner,
+                toastMessage = "Loaded ${day.title} (${scheduledDayTasks.size} blocks, 5m prep)!"
+            )
+        }
     }
 
     private fun applyImportedWeeklySchedule(items: List<WeeklyScheduleItem>) {
@@ -844,12 +1022,15 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
         val target = cur.tasks.firstOrNull { it.bucket == "TODAY" && !it.isDone }
         val due = target?.let { formatClock(it.deadlineAtMs, cur.use24Hour) } ?: "NOW"
         val strike = store.bumpHarassStrike().coerceAtLeast(2)
+        val activeDay = cur.roadmapPlan?.let { p -> p.days.firstOrNull { it.dayNumber == p.currentDayNumber } }
         val roast = pickBossRoast(
             taskTitle = target?.title ?: "your task",
             overdueMin = 12,
             dueClock = due,
             strikeCount = strike,
-            useHarsh = cur.settings.harshBossMode
+            useHarsh = cur.settings.harshBossMode,
+            activeDontRule = activeDay?.dontRule.orEmpty(),
+            globalRules = cur.roadmapPlan?.globalRules.orEmpty()
         )
         ReminderScheduler.showBossNotification(
             getApplication(),

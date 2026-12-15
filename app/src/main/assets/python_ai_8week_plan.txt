@@ -1,0 +1,331 @@
+8-Week Day-by-Day Job Preparation Schedule (Python + Applied AI)
+
+Fixed daily timetable (Mon to Fri, 8 working hours)
+- 9:00 to 9:15: Plan the day (3 goals) and read yesterday's log
+- 9:15 to 11:15: Learn block (2 h)
+- 11:15 to 11:30: Break (walk, water, no phone)
+- 11:30 to 1:15: DSA block (1 h 45 m): 3 to 4 problems in Python, then review
+- 1:15 to 2:15: Lunch away from the screen
+- 2:15 to 4:30: Build block (2 h 15 m): hands-on project work, commit to GitHub
+- 4:30 to 4:45: Break (stretch, rest your eyes)
+- 4:45 to 5:45: Flex block (1 h): SQL/revision in Weeks 1 to 3, applications and outreach from Week 4, mock interviews in Weeks 6 to 8
+- 5:45 to 6:00: Write your daily log (done, pending, tomorrow's top 3)
+
+Rules for every day
+Do:
+- Commit to GitHub every day, even small changes
+- Solve DSA problems in Python on your own first for 20 to 25 minutes before looking at hints
+- Use AI assistants while building, but be able to explain every line without them
+- Write the day's log before you stop
+Don't:
+- Don't watch tutorials passively for hours; code along and then rebuild without the video
+- Don't copy-paste AI code you cannot explain (interviewers probe this heavily in 2026)
+- Don't switch stacks mid-plan (no React, Kubernetes or a new language until you have an offer)
+- Don't skip rest days or sleep to "catch up"
+- Don't scroll social media during study blocks; put the phone in another room
+- Don't wait until you feel ready to apply; start in Week 4
+
+WEEK 1: Python Depth, Git and DSA Basics
+Goal: Comfortable Python, clean GitHub, 20 DSA problems (arrays and strings).
+Flex block this week: SQL setup and Python syntax drills (1 h).
+
+Day 1 (Mon): Setup and Python basics
+Learn: Install Python 3.11+, VS Code, venv or uv. Create a GitHub account. Variables, types, loops, conditionals, input/output.
+DSA: 3 easy array problems (reverse, max element, remove duplicates).
+Build: Create the repo python-utilities and make your first commit with a README.
+Don't: Don't spend the day tweaking your editor theme and extensions.
+
+Day 2 (Tue): Functions and data structures
+Learn: Functions, *args / **kwargs, lists, dicts, sets, tuples, comprehensions, modules.
+DSA: 4 array problems (two-sum brute force, rotate array, prefix sums).
+Build: Start a CLI expense tracker (add and list expenses).
+Don't: Don't memorize syntax; look it up and move on.
+
+Day 3 (Wed): OOP
+Learn: Classes, inheritance, encapsulation, dunder methods (__init__, __str__, __repr__), dataclasses.
+DSA: 3 string problems (palindrome, anagram, reverse words).
+Build: Refactor the expense tracker into classes (Expense, Tracker).
+Don't: Don't over-engineer with deep inheritance trees.
+
+Day 4 (Thu): Type hints, errors and files
+Learn: Type hints, exceptions and custom exceptions, file I/O, JSON, the logging module.
+DSA: 4 problems mixing strings and arrays.
+Build: Save expenses to a JSON file, add custom exceptions and logging.
+Don't: Don't use bare except: blocks that hide bugs.
+
+Day 5 (Fri): Git workflow
+Learn: Branches, pull requests, merge conflicts, .gitignore, writing good commit messages and READMEs.
+DSA: 4 problems (strings: first unique character, valid parentheses preview).
+Build: Finish the tracker on a feature branch, open a PR to yourself, merge it, polish the README.
+Don't: Don't commit secrets or API keys. Add .env to .gitignore now.
+
+Day 6 (Sat, half-day): Review
+Redo every DSA problem you got wrong or needed hints for. Write one-paragraph notes on OOP and Git. Count problems solved (target: 20).
+Don't: Don't start new topics today.
+
+WEEK 2: SQL, PostgreSQL and Pandas
+Goal: Strong SQL fundamentals, 20 more DSA problems (hash maps, two pointers, sliding window).
+Flex block this week: 10 SQL drills and Python-to-Postgres revision (1 h).
+
+Day 7 (Mon): PostgreSQL basics
+Learn: Install PostgreSQL. Tables, data types, primary/foreign keys, constraints, SELECT, WHERE, ORDER BY, LIMIT.
+DSA: 3 hash map problems (two-sum optimized, frequency count).
+Build: Create the repo sql-practice with an e-commerce schema (users, products, orders, order_items).
+Flex: 10 basic SQL exercises.
+Don't: Don't use a GUI to click through everything; write queries by hand.
+
+Day 8 (Tue): Joins and aggregation
+Learn: INNER/LEFT joins, GROUP BY, HAVING, COUNT/SUM/AVG.
+DSA: 4 hash map problems (group anagrams, longest consecutive sequence).
+Build: Write 10 analytics queries against your schema (revenue per user, top products).
+Don't: Don't memorize join diagrams; understand which rows survive and why.
+
+Day 9 (Wed): Subqueries, CTEs, window functions
+Learn: Subqueries, CTEs, ROW_NUMBER, RANK, running totals.
+DSA: 4 two-pointer problems (sorted two-sum, container with most water).
+Build: Add 10 more queries using CTEs and window functions.
+Don't: Don't skip window functions; they appear constantly in interviews.
+
+Day 10 (Thu): Indexing and design
+Learn: Indexes, EXPLAIN ANALYZE, normalization (1NF to 3NF), transactions, ACID.
+DSA: 3 sliding window problems.
+Build: Add indexes, compare query plans before and after, write the results in the README.
+Don't: Don't add indexes to every column; know why each one exists.
+
+Day 11 (Fri): Pandas and Python-to-Postgres
+Learn: Pandas basics (DataFrame, filtering, groupby, merge), SQLAlchemy or psycopg connection.
+DSA: 4 mixed hash map and two-pointer problems.
+Build: A script that loads a CSV into Postgres and prints analytics.
+Don't: Don't write SQL strings with f-strings; use parameterized queries.
+
+Day 12 (Sat, half-day): Review
+20 timed SQL problems (HackerRank or LeetCode SQL). Redo missed DSA. Notes on joins and windows. Target: 40 DSA problems total.
+Don't: Don't skip timed SQL practice.
+
+WEEK 3: FastAPI and REST APIs
+Goal: A working authenticated CRUD API backed by PostgreSQL. 20 more DSA problems (stacks, queues, linked lists, recursion).
+Flex block this week: SQL & FastAPI endpoint revision (1 h).
+
+Day 13 (Mon): REST and FastAPI basics
+Learn: HTTP methods, status codes, JSON, REST design. FastAPI hello world, routing, path and query parameters.
+DSA: 3 stack problems (valid parentheses, min stack).
+Build: Create repo task-api with 3 basic endpoints and open the Swagger docs.
+Don't: Don't copy a full tutorial project; build your own idea (tasks, notes or bookmarks).
+
+Day 14 (Tue): Pydantic
+Learn: Pydantic models, validation, response models, HTTP exceptions.
+DSA: 4 queue and stack problems.
+Build: Request/response schemas for your API with proper error responses.
+Don't: Don't return raw database objects; use response models.
+
+Day 15 (Wed): Database integration
+Learn: SQLAlchemy models, sessions, dependency injection, Alembic migrations (basic).
+DSA: 4 linked list problems (reverse, detect cycle, merge two lists).
+Build: Full CRUD against PostgreSQL.
+Don't: Don't hardcode the database URL; use environment variables.
+
+Day 16 (Thu): Authentication
+Learn: Password hashing (bcrypt), JWT, protected routes, user ownership of data.
+DSA: 3 recursion problems (factorial, subsets, fibonacci with memo).
+Build: Register, login, and protect the task endpoints.
+Don't: Don't store plain-text passwords or put secrets in the repo.
+
+Day 17 (Fri): Structure and polish
+Learn: Project layout (routers, services, models), config management, pagination and filtering.
+DSA: 4 mixed problems.
+Build: Reorganize the project, add pagination, write a proper README with setup steps and endpoint list.
+Don't: Don't leave the README empty. Recruiters read it.
+
+Day 18 (Sat, half-day): Review
+Explain your API out loud, start to finish, as if to an interviewer. Redo missed DSA. Target: 60 DSA problems total.
+Don't: Don't skip explaining your API aloud.
+
+WEEK 4: Async, Testing, Docker and Job-Platform Setup
+Goal: Containerized, tested API. Resume and all profiles live. Applications begin. 20 more DSA problems (trees, graphs, BFS/DFS).
+Flex block this week: Profile updates, applications and recruiter outreach (1 h).
+
+Day 19 (Mon): Async and HTTP clients
+Learn: async / await, event loop basics, httpx, when async actually helps.
+DSA: 3 binary tree problems (traversals, max depth).
+Build: Add an endpoint that calls a public API with httpx.
+Don't: Don't mix blocking calls inside async routes.
+
+Day 20 (Tue): Testing
+Learn: pytest, fixtures, FastAPI TestClient, test database setup.
+DSA: 4 tree problems (BST validation, level order).
+Build: Write 15 or more tests covering auth and CRUD.
+Don't: Don't test only the happy path; test errors and bad input.
+
+Day 21 (Wed): Docker
+Learn: Dockerfile, images vs containers, docker-compose with PostgreSQL.
+DSA: 3 BFS/DFS problems (number of islands).
+Build: Containerize the API and run the full stack with one command.
+Don't: Don't run containers as root or bake secrets into images.
+
+Day 22 (Thu): Resume and first profiles
+Learn: First LLM API call (OpenAI, Gemini or Anthropic): send a prompt, read the response.
+DSA: 4 graph problems.
+Build: Create a 1-page ATS resume (no photos, tables or graphics) with GitHub links. Complete Naukri to 100% and write a stack-specific LinkedIn headline.
+Don't: Don't list skills you can't discuss. Every line should survive a question.
+
+Day 23 (Fri): More profiles and first applications
+Learn: Prompt basics: system vs user messages, temperature, tokens.
+DSA: 4 mixed problems.
+Build: Set up Instahyre, Wellfound and Unstop profiles. Send your first 5 applications.
+Don't: Don't rely on Easy Apply alone. Add a short note or message to a recruiter where you can.
+
+Day 24 (Sat, half-day): Milestone check
+Check: about 80 DSA problems, a containerized, tested FastAPI + PostgreSQL API on GitHub, and profiles complete. Update Naukri slightly. Do one mock explanation of your API.
+Don't: Don't delay updating profiles until perfection.
+
+WEEK 5: LLM APIs and Project 1 (AI Backend Service)
+Goal: Build Project 1: a Resume Analyzer API (or Support Ticket Triage API). Applications run daily (5 to 8 per day). 20 more DSA problems (binary search, sorting, heaps).
+Flex block this week: 45 minutes of applications (5 to 8 daily), then resume polish.
+
+Day 25 (Mon): LLM API fundamentals and project design
+Learn: System prompts, temperature, max tokens, token counting and cost, rate limits.
+DSA: 3 binary search problems.
+Build: Create repo ai-resume-analyzer. Write a one-page design: endpoints, input, output, how you'll test it.
+Don't: Don't start coding before you know what the API returns.
+
+Day 26 (Tue): Structured outputs
+Learn: Getting JSON from an LLM, validating it with Pydantic, handling malformed output with retries.
+DSA: 4 binary search and sorting problems.
+Build: POST /analyze that takes resume text plus a job description and returns a validated score, skills match and gaps.
+Don't: Don't trust raw model output. Always validate it.
+
+Day 27 (Wed): Streaming and reliability
+Learn: Streaming responses, timeouts, retries with backoff, error handling for API failures.
+DSA: 3 sorting problems (merge sort, quick select idea).
+Build: Add a streaming endpoint and graceful error responses.
+Don't: Don't hardcode your API key. Use environment variables and never push them to GitHub.
+
+Day 28 (Thu): Prompt iteration and evaluation
+Learn: Prompt engineering patterns: clear roles, examples, output constraints, edge cases.
+DSA: 4 heap problems (kth largest, top-k frequent).
+Build: Create 10 sample inputs, run them, record what works and fails, and improve the prompt twice. Save notes for README.
+Don't: Don't tune prompts by gut feeling only; compare outputs on the same test set.
+
+Day 29 (Fri): Finish features and tests
+Learn: Mocking external APIs in tests.
+DSA: 4 mixed problems.
+Build: Write tests that mock the LLM call. Add input validation (file size, empty text).
+Don't: Don't add new features after today; finish, then ship.
+
+Day 30 (Sat, half-day): Review
+Redo missed DSA. Join one Unstop challenge. Review how many applications went out and which got replies. Target: 100+ DSA problems total.
+Don't: Don't skip tracking application replies.
+
+WEEK 6: Deploy Project 1, CI/CD and Interview Practice
+Goal: Project 1 live on a public URL. Start mock interviews. 20 more DSA problems (dynamic programming basics, backtracking).
+Flex block this week: 30 minutes of applications, 30 minutes of aptitude or mock interview practice.
+
+Day 31 (Mon): Production basics
+Learn: Structured logging, rate limiting, config for dev vs prod, health-check endpoint.
+DSA: 3 DP problems (climbing stairs, house robber).
+Build: Add logging, rate limiting and a /health endpoint to Project 1.
+Don't: Don't log secrets or full user resumes.
+
+Day 32 (Tue): CI with GitHub Actions
+Learn: Workflows, running pytest on every push, caching dependencies.
+DSA: 3 DP problems (coin change, longest common subsequence).
+Build: Add a CI workflow and a status badge to your README.
+Don't: Don't merge to main while the build is red.
+
+Day 33 (Wed): Cloud deployment
+Learn: Deploying a Docker app to Render, Railway or AWS. Environment variables and managed Postgres.
+DSA: 4 backtracking problems (subsets, permutations).
+Build: Deploy Project 1 publicly and test it from your phone.
+Don't: Don't spend more than 2 hours debugging one platform issue; switch platforms if stuck.
+
+Day 34 (Thu): Documentation and visibility
+Learn: How to write a README recruiters actually read: problem, demo link, architecture diagram, tech stack, how to run, what you'd improve.
+DSA: 4 mixed problems.
+Build: Finish the README with screenshots and a live URL. Post a short LinkedIn update about the project.
+Don't: Don't claim features you didn't build.
+
+Day 35 (Fri): Mock interview 1
+Learn: Python and SQL timed practice (45 minutes) in the style of NQT and product-company assessments. Start reading about embeddings.
+DSA: 4 mixed medium problems, timed.
+Build: Mock interview 1: explain Project 1 architecture, a failure case and a trade-off.
+Don't: Don't say "the AI wrote this part." Be ready to explain every route and query.
+
+Day 36 (Sat, half-day): Review
+Two Unstop challenges. Review mock interview notes. Update the resume with Project 1's live link. Target: 120+ DSA problems total.
+Don't: Don't forget to add Project 1 live URL to your resume.
+
+WEEK 7: RAG and Project 2 (Knowledge-Base Q&A Assistant)
+Goal: Build Project 2: a PDF/document Q&A assistant with retrieval and citations. Send 10 to 15 targeted LinkedIn/Wellfound messages. 20 more DSA problems (mixed, timed).
+Flex block this week: 30 minutes of applications and outreach, 30 minutes of mock interview or aptitude practice.
+
+Day 37 (Mon): Embeddings and chunking
+Learn: What embeddings are, cosine similarity, vector search, chunking strategies (size, overlap, by section).
+DSA: 3 timed medium problems.
+Build: Create repo docs-qa-assistant. Chunk a sample PDF and compare two chunk sizes.
+Don't: Don't jump to LangChain before you understand the pipeline by hand.
+
+Day 38 (Tue): Ingestion and vector store
+Learn: PDF text extraction, generating embeddings, a vector store (Chroma, FAISS or pgvector).
+DSA: 4 mixed problems.
+Build: Upload endpoint that ingests a PDF, chunks it, embeds it and stores it.
+Don't: Don't ignore messy PDFs (tables, headers). Note what breaks.
+
+Day 39 (Wed): Retrieval and answers with citations
+Learn: Retrieval plus generation, prompt templates that force the model to use the context, returning source passages.
+DSA: 4 mixed problems.
+Build: POST /ask that retrieves the top chunks and answers with citations (file and page).
+Don't: Don't let the model answer from general knowledge when the context lacks the answer.
+
+Day 40 (Thu): Guardrails
+Learn: Hallucination checks, prompt-injection basics, "I don't know" handling, retrieval relevance thresholds.
+DSA: 3 mixed problems.
+Build: Add a refusal path, a similarity threshold, and a test with a deliberately malicious document.
+Don't: Don't treat retrieved text as trusted instructions.
+
+Day 41 (Fri): Tests, API polish and mock interview 2
+Learn: Testing retrieval quality, logging queries and latency.
+DSA: 4 mixed problems, timed.
+Build: Tests and cleanup. Mock interview 2: explain RAG trade-offs (chunk size, top-k, embedding model, cost).
+Don't: Don't memorize answers; practice reasoning aloud.
+
+Day 42 (Sat, half-day): Review and outreach
+Send 10 to 15 personalized LinkedIn/Wellfound messages to engineers and founders. Review application replies. Target: 140+ DSA problems total.
+Don't: Don't send the same copy-paste message to everyone.
+
+WEEK 8: Deploy Project 2, Interview Readiness and Full Application Push
+Goal: Two live projects, a demo video, 3 to 4 mock interviews, and a full application engine running.
+Flex block this week: Applications in the morning, mock interviews in the afternoon.
+
+Day 43 (Mon): Evaluation
+Learn: Evaluating RAG: a test set of 15 to 20 questions with expected answers, measuring how often the right source is retrieved.
+DSA: 3 timed medium problems.
+Build: Create the evaluation set, run it, and record your retrieval accuracy in the README.
+Don't: Don't quote numbers you didn't measure.
+
+Day 44 (Tue): Frontend
+Learn: Streamlit basics (or a lightweight React page if you already know it).
+DSA: 4 mixed problems.
+Build: Simple UI: upload a file, ask a question, see the answer with sources.
+Don't: Don't spend the day on design. A clean, working UI is enough.
+
+Day 45 (Wed): Deploy Project 2
+Learn: Deployment checks: cold starts, file size limits, secrets management.
+DSA: 3 mixed problems.
+Build: Deploy Project 2 publicly and test from a different device.
+Don't: Don't leave a broken demo link on your resume. Test it daily.
+
+Day 46 (Thu): Demo video and portfolio update
+Learn: How to present a project in 2 minutes: problem, demo, tech choices, result.
+DSA: 4 mixed problems.
+Build: Record a 2-minute demo video for Project 2. Finish README. Update resume, LinkedIn featured section, Naukri, Wellfound and Instahyre with both live links.
+Don't: Don't make the video longer than 2 to 3 minutes.
+
+Day 47 (Fri): System design basics and mock interviews
+Learn: Basic system design for freshers: client/server, databases, caching, queues, how you would scale your own projects.
+DSA: 4 timed problems.
+Build: Mock interviews 3 and 4: one technical (projects, Python, SQL), one HR (strengths, why this company, salary expectations).
+Don't: Don't badmouth a previous college, company or teammate in any answer.
+
+Day 48 (Sat, half-day): Final assessment
+Take one full timed mock assessment (DSA + SQL + aptitude). List your three weakest topics and plan how to fix them. Count totals: about 150 DSA problems, 2 live projects, 4 mock interviews.
+Don't: Don't quit applying after Day 48; apply to 5 to 8 roles daily until you hold an offer.

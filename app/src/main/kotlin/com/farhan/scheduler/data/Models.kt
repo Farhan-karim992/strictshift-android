@@ -23,6 +23,31 @@ data class WeeklyScheduleItem(
     val preferredStartMin: Int? = null
 )
 
+data class RoadmapBlock(
+    val id: Long,
+    val title: String,
+    val estMinutes: Int = 60,
+    val preferredStartMin: Int? = null,
+    val tinySteps: List<String> = emptyList()
+)
+
+data class RoadmapDay(
+    val dayNumber: Int,
+    val weekNumber: Int,
+    val title: String,
+    val dayOfWeek: Int,
+    val isHalfDay: Boolean = false,
+    val dontRule: String = "",
+    val blocks: List<RoadmapBlock> = emptyList()
+)
+
+data class RoadmapPlan(
+    val title: String,
+    val currentDayNumber: Int = 1,
+    val globalRules: List<String> = emptyList(),
+    val days: List<RoadmapDay> = emptyList()
+)
+
 val ORDERED_WEEK_DAYS = listOf(
     Calendar.MONDAY,
     Calendar.TUESDAY,
@@ -176,6 +201,13 @@ fun defaultTinySteps(title: String): List<TinyStep> {
         TinyStep(2L, "Work for 5 tiny minutes (just start)", false),
         TinyStep(3L, "Wrap up & tap Done", false)
     )
+}
+
+fun buildRoadmapTinySteps(blockTitle: String, stepHints: List<String>): List<TinyStep> {
+    if (stepHints.isNotEmpty()) {
+        return stepHints.take(4).mapIndexed { idx, txt -> TinyStep(idx + 1L, txt, false) }
+    }
+    return defaultTinySteps(blockTitle)
 }
 
 fun formatClock(epochMs: Long, use24Hour: Boolean = false): String {
@@ -521,13 +553,24 @@ fun pickBossRoast(
     overdueMin: Int,
     dueClock: String,
     strikeCount: Int,
-    useHarsh: Boolean = true
+    useHarsh: Boolean = true,
+    activeDontRule: String = "",
+    globalRules: List<String> = emptyList()
 ): BossRoast {
     val cleanTitle = taskTitle.ifBlank { "your task" }
+    val ruleHook = when {
+        activeDontRule.isNotBlank() && (strikeCount % 2 == 1) ->
+            " Rule check: ${activeDontRule.trim().trimEnd('.')}."
+        globalRules.isNotEmpty() -> {
+            val g = globalRules[(strikeCount + overdueMin).coerceAtLeast(0) % globalRules.size]
+            " PDF rule: ${g.trim().trimEnd('.')}."
+        }
+        else -> ""
+    }
     if (!useHarsh) {
         return BossRoast(
             headline = if (overdueMin > 0) "⏰ Deadline Passed ($dueClock)" else "⏰ Task Waiting ($dueClock)",
-            body = if (overdueMin > 0) "\"$cleanTitle\" is ${overdueMin}m past due. Jump back in now." else "Time to start \"$cleanTitle\"."
+            body = if (overdueMin > 0) "\"$cleanTitle\" is ${overdueMin}m past due.$ruleHook Jump back in now." else "Time to start \"$cleanTitle\".$ruleHook"
         )
     }
 
@@ -539,11 +582,11 @@ fun pickBossRoast(
             "💀 YOUR BOSS IS WAITING ON \"$cleanTitle\""
         )
         val idleBodies = listOf(
-            "Another 5 minutes wasted staring at your phone. Tap Start on \"$cleanTitle\" right now.",
-            "Do you think \"$cleanTitle\" is going to magically finish itself? Quit stalling and tap Start.",
-            "My patience is thinner than your task progress. Open \"$cleanTitle\" and work for 5 mins.",
-            "Are we getting work done today or just growing roots on the couch? Start \"$cleanTitle\" NOW.",
-            "Every 5 minutes you ignore me, I get louder. Tap Start on \"$cleanTitle\" before $dueClock!"
+            "Another 5 minutes wasted staring at your phone. Tap Start on \"$cleanTitle\" right now.$ruleHook",
+            "Do you think \"$cleanTitle\" is going to magically finish itself? Quit stalling and tap Start.$ruleHook",
+            "My patience is thinner than your progress. Put the phone down & start \"$cleanTitle\"!$ruleHook",
+            "Are we landing a job or just growing roots on the couch? Start \"$cleanTitle\" NOW.$ruleHook",
+            "Every 5 minutes you ignore me, I get louder. Tap Start on \"$cleanTitle\" before $dueClock!$ruleHook"
         )
         val hIdx = strikeCount.coerceAtLeast(0) % idleHeadlines.size
         val bIdx = (strikeCount * 2).coerceAtLeast(0) % idleBodies.size
@@ -575,14 +618,14 @@ fun pickBossRoast(
     }
 
     val bodies = listOf(
-        "A goldfish with Wi-Fi has better focus than you right now. Finish \"$cleanTitle\" NOW.",
-        "You literally set $dueClock yourself and STILL dodged it. Embarrassing. Start \"$cleanTitle\".",
-        "Did your brain evaporate or are you staring at your screen? Knock out \"$cleanTitle\"!",
-        "Zero work done, 100% vibes. Put the excuses down and finish \"$cleanTitle\" before I fire you.",
-        "My disappointment is measurable and it's called your Today tab. Do \"$cleanTitle\" right now.",
-        "Even a sloth on sedatives would've cleared \"$cleanTitle\" by $dueClock. MOVE!",
-        "Oh cool, another missed deadline ($dueClock). Are we working today or pretending to be busy?",
-        "Staring at notifications won't finish \"$cleanTitle\". Tap Start and earn your paycheck."
+        "A goldfish with Wi-Fi has better focus than you right now. Finish \"$cleanTitle\" NOW.$ruleHook",
+        "You literally agreed to $dueClock and STILL dodged it. Embarrassing. Start \"$cleanTitle\".$ruleHook",
+        "Did your brain evaporate or are you scrolling? Knock out \"$cleanTitle\"!$ruleHook",
+        "Zero work done, 100% vibes. Put the excuses down and finish \"$cleanTitle\" before I fire you.$ruleHook",
+        "My disappointment is measurable and it's called your Today tab. Do \"$cleanTitle\" right now.$ruleHook",
+        "Even a sloth on sedatives would've cleared \"$cleanTitle\" by $dueClock. MOVE!$ruleHook",
+        "Oh cool, another missed deadline ($dueClock). Are we working today or pretending to be busy?$ruleHook",
+        "Staring at notifications won't finish \"$cleanTitle\". Tap Start and earn your offer.$ruleHook"
     )
 
     val hIdx = (strikeCount + overdueMin) % headlines.size
@@ -600,6 +643,8 @@ fun rescheduleMissedTaskIntoAvailableSlot(
     strikeCount: Int,
     nowMs: Long = System.currentTimeMillis(),
     use24Hour: Boolean = false,
+    activeDontRule: String = "",
+    globalRules: List<String> = emptyList(),
     random: Random = Random.Default
 ): MissedRescheduleResult {
     val missed = tasks.firstOrNull { it.id == missedTaskId && !it.isDone }
@@ -654,7 +699,9 @@ fun rescheduleMissedTaskIntoAvailableSlot(
         overdueMin = overdueMin,
         dueClock = dueClock,
         strikeCount = strikeCount + updatedMissed.skippedCount,
-        useHarsh = settings.harshBossMode
+        useHarsh = settings.harshBossMode,
+        activeDontRule = activeDontRule,
+        globalRules = globalRules
     )
 
     val headline = if (settings.harshBossMode) {

@@ -11,8 +11,8 @@ android {
     applicationId = "com.farhan.scheduler"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 5
+    versionName = "1.0.5"
   }
 
   buildTypes {
@@ -35,6 +35,7 @@ android {
   packaging {
     resources {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
+      excludes += "/META-INF/DEPENDENCIES"
     }
   }
 }
@@ -81,4 +82,7 @@ dependencies {
   implementation(libs.androidx.navigation3.ui)
   implementation(libs.androidx.navigation3.runtime)
   implementation(libs.androidx.lifecycle.viewmodel.navigation3)
+
+  // Offline PDF extraction
+  implementation(libs.pdfbox.android)
 }

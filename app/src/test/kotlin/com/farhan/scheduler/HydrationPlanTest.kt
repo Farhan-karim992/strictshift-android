@@ -342,4 +342,48 @@ class HydrationPlanTest {
         assertEquals(30, parsedIcs[0].estMinutes)
         assertEquals(9 * 60 + 30, parsedIcs[0].preferredStartMin)
     }
+
+    @Test
+    fun smartPdfRoadmapParserExtracts48DaysTimetableAndBossRules() {
+        val sampleFile = java.io.File("src/main/assets/python_ai_8week_plan.txt")
+        val raw = if (sampleFile.exists()) sampleFile.readText() else java.io.File("app/src/main/assets/python_ai_8week_plan.txt").readText()
+        val doc = WeeklyScheduleParser.parseDocument(raw, "prep_schedule.pdf")
+        val roadmap = doc.roadmap!!
+        assertEquals(48, roadmap.days.size)
+        assertTrue(roadmap.globalRules.isNotEmpty())
+
+        val day1 = roadmap.days.first()
+        assertEquals(1, day1.dayNumber)
+        assertEquals(1, day1.weekNumber)
+        assertEquals(6, day1.blocks.size)
+        assertEquals(9 * 60, day1.blocks[0].preferredStartMin)
+        assertEquals(9 * 60 + 15, day1.blocks[1].preferredStartMin)
+        assertEquals(120, day1.blocks[1].estMinutes)
+        assertEquals(11 * 60 + 30, day1.blocks[2].preferredStartMin)
+        assertEquals(105, day1.blocks[2].estMinutes)
+        assertEquals(14 * 60 + 15, day1.blocks[3].preferredStartMin)
+        assertEquals(135, day1.blocks[3].estMinutes)
+        assertEquals(16 * 60 + 45, day1.blocks[4].preferredStartMin)
+        assertEquals(17 * 60 + 45, day1.blocks[5].preferredStartMin)
+        assertTrue(day1.dontRule.contains("theme", ignoreCase = true))
+
+        val day11 = roadmap.days.first { it.dayNumber == 11 }
+        assertTrue(day11.blocks.any { it.title.contains("CSV into Postgres", ignoreCase = true) })
+
+        val day48 = roadmap.days.last()
+        assertEquals(48, day48.dayNumber)
+        assertTrue(day48.isHalfDay)
+        assertEquals(3, day48.blocks.size)
+
+        val roast = pickBossRoast(
+            taskTitle = "DSA block",
+            overdueMin = 10,
+            dueClock = "1:15 PM",
+            strikeCount = 3,
+            useHarsh = true,
+            activeDontRule = day1.dontRule,
+            globalRules = roadmap.globalRules
+        )
+        assertTrue(roast.body.contains("Rule check", ignoreCase = true))
+    }
 }

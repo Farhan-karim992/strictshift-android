@@ -307,6 +307,21 @@ private fun BossBriefingBanner(state: SchedulerUiState, vm: SchedulerViewModel) 
                 fontSize = 13.sp,
                 fontWeight = if (state.lastBossAngryNote != null) FontWeight.Bold else FontWeight.Medium
             )
+            val activeRoadmap = state.roadmapPlan
+            val activeRoadmapDay = activeRoadmap?.days?.firstOrNull { it.dayNumber == activeRoadmap.currentDayNumber }
+            if (state.lastBossAngryNote == null && activeRoadmapDay != null) {
+                val hint = if (activeRoadmapDay.dontRule.isNotBlank()) {
+                    "📘 Day ${activeRoadmapDay.dayNumber}/${activeRoadmap.days.size} · 🚫 ${activeRoadmapDay.dontRule}"
+                } else {
+                    "📘 Day ${activeRoadmapDay.dayNumber}/${activeRoadmap.days.size}: ${activeRoadmapDay.title}"
+                }
+                Text(
+                    text = hint,
+                    color = SkyAccent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
             if (state.lastBossAngryNote != null) {
                 TextButton(onClick = { vm.dismissBossNote() }) {
                     Text("OK Boss, I'll do it now", color = TextMuted, fontSize = 12.sp)
@@ -742,14 +757,15 @@ private fun WeeklyUploadCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("📅 Weekly Schedule", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text("📄 Smart PDF & Schedule Importer", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    val roadmap = state.roadmapPlan
                     Text(
-                        text = if (state.weeklySchedule.isEmpty()) {
-                            "Upload .txt, .csv, .ics, .docx or paste your week"
-                        } else {
-                            "${state.weeklySchedule.size} weekly tasks loaded (auto-syncs daily)"
+                        text = when {
+                            roadmap != null -> "📘 ${roadmap.title} · Day ${roadmap.currentDayNumber}/${roadmap.days.size}"
+                            state.weeklySchedule.isEmpty() -> "Upload .pdf, .txt, .csv, .ics, .docx or paste your plan"
+                            else -> "${state.weeklySchedule.size} weekly tasks loaded (auto-syncs daily)"
                         },
-                        color = TextMuted,
+                        color = if (roadmap != null) SkyAccent else TextMuted,
                         fontSize = 11.sp
                     )
                 }
@@ -761,10 +777,98 @@ private fun WeeklyUploadCard(
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(containerColor = SkyAccent, contentColor = Color(0xFF082F49))
                 ) {
-                    Text("📁 Upload File", fontWeight = FontWeight.Bold)
+                    Text("📁 Upload PDF / File", fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(onClick = onTogglePaste) {
                     Text(if (showPaste) "Close" else "📋 Paste Text", color = TextMain)
+                }
+            }
+
+            OutlinedButton(
+                onClick = { vm.loadBuiltinPythonAiPlan() },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = if (state.roadmapPlan == null) {
+                        "🚀 Load 8-Week Python + Applied AI PDF Plan (48 Days)"
+                    } else {
+                        "↻ Reset to 8-Week Python + AI Plan (Day 1)"
+                    },
+                    color = TealAccent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            val roadmap = state.roadmapPlan
+            if (roadmap != null) {
+                val curDay = roadmap.days.firstOrNull { it.dayNumber == roadmap.currentDayNumber }
+                    ?: roadmap.days.firstOrNull()
+                if (curDay != null) {
+                    Surface(shape = RoundedCornerShape(14.dp), color = SoftBg, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Week ${curDay.weekNumber} · ${curDay.title}",
+                                    color = TextMain,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (curDay.dontRule.isNotBlank()) {
+                                Text(
+                                    text = "🚫 Boss Rule: ${curDay.dontRule}",
+                                    color = AmberAccent,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { vm.selectRoadmapDay(curDay.dayNumber - 1) },
+                                    enabled = curDay.dayNumber > 1,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("◀ Prev Day", color = if (curDay.dayNumber > 1) TextMain else TextMuted, fontSize = 11.sp)
+                                }
+                                Button(
+                                    onClick = { vm.selectRoadmapDay(curDay.dayNumber + 1) },
+                                    enabled = curDay.dayNumber < roadmap.days.size,
+                                    modifier = Modifier.weight(1f),
+                                    colors = ButtonDefaults.buttonColors(containerColor = TealAccent, contentColor = Color(0xFF042F2E))
+                                ) {
+                                    Text(
+                                        text = if (curDay.dayNumber < roadmap.days.size) "Next Day (${curDay.dayNumber + 1}) ▶" else "Day 48!",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { vm.toggleRoadmapClockMode() },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (state.roadmapRollFromNow) {
+                                        "⚡ Mode: Running All Blocks From Now (tap for 9–6 Clock)"
+                                    } else {
+                                        "🕘 Mode: 9–6 Timetable Clock (tap to Roll From Now)"
+                                    },
+                                    color = SkyAccent,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -798,7 +902,7 @@ private fun WeeklyUploadCard(
                 }
             }
 
-            if (state.weeklySchedule.isNotEmpty()) {
+            if (roadmap == null && state.weeklySchedule.isNotEmpty()) {
                 val todayDow = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
                 Row(
                     modifier = Modifier

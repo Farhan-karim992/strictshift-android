@@ -74,12 +74,15 @@ class ReminderReceiver : BroadcastReceiver() {
                         val overdueMin = if (isOverdue) {
                             ((now - open.deadlineAtMs) / 60_000L).toInt().coerceAtLeast(1)
                         } else 0
+                        val activeDay = snap.roadmapPlan?.let { p -> p.days.firstOrNull { it.dayNumber == p.currentDayNumber } }
                         val roast = pickBossRoast(
                             open.title,
                             overdueMin,
                             formatClock(open.deadlineAtMs, is24),
                             strike,
-                            snap.settings.harshBossMode
+                            snap.settings.harshBossMode,
+                            activeDontRule = activeDay?.dontRule.orEmpty(),
+                            globalRules = snap.roadmapPlan?.globalRules.orEmpty()
                         )
                         val mood = when {
                             !snap.settings.harshBossMode -> BossMood.BRIEFING
@@ -154,12 +157,15 @@ class ReminderReceiver : BroadcastReceiver() {
                         val due = formatClock(dlMs, is24)
                         val overdueMin = ((now - dlMs) / 60_000L).toInt().coerceAtLeast(1)
                         val strike = store.bumpHarassStrike()
+                        val activeDay = snap.roadmapPlan?.let { p -> p.days.firstOrNull { it.dayNumber == p.currentDayNumber } }
                         val roast = pickBossRoast(
                             taskTitle = open.title,
                             overdueMin = overdueMin,
                             dueClock = due,
                             strikeCount = strike,
-                            useHarsh = snap.settings.harshBossMode
+                            useHarsh = snap.settings.harshBossMode,
+                            activeDontRule = activeDay?.dontRule.orEmpty(),
+                            globalRules = snap.roadmapPlan?.globalRules.orEmpty()
                         )
                         ReminderScheduler.showBossNotification(
                             context,
