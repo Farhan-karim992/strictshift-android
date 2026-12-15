@@ -310,6 +310,7 @@ data class TaskItem(
     val skippedCount: Int = 0,
     val isActive: Boolean = false,
     val isDone: Boolean = false,
+    val dateKey: String = "",
     val tinySteps: List<TinyStep> = emptyList()
 )
 
@@ -398,6 +399,51 @@ fun buildRoadmapTinySteps(blockTitle: String, stepHints: List<String>): List<Tin
     return defaultTinySteps(blockTitle)
 }
 
+fun dateKeyForMs(epochMs: Long = System.currentTimeMillis()): String =
+    SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(epochMs))
+
+fun dateKeyOffsetDays(daysOffset: Int, nowMs: Long = System.currentTimeMillis()): String {
+    val cal = Calendar.getInstance().apply {
+        timeInMillis = nowMs
+        add(Calendar.DAY_OF_YEAR, daysOffset)
+    }
+    return dateKeyForMs(cal.timeInMillis)
+}
+
+fun dayAnchorMsForDateKey(dateKey: String, nowMs: Long = System.currentTimeMillis()): Long {
+    val parts = dateKey.split("-")
+    if (parts.size != 3) return nowMs
+    val cal = Calendar.getInstance().apply {
+        set(Calendar.YEAR, parts[0].toIntOrNull() ?: return nowMs)
+        set(Calendar.MONTH, (parts[1].toIntOrNull() ?: return nowMs) - 1)
+        set(Calendar.DAY_OF_MONTH, parts[2].toIntOrNull() ?: return nowMs)
+        set(Calendar.HOUR_OF_DAY, 8)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    return cal.timeInMillis
+}
+
+fun dayOfWeekForDateKey(dateKey: String, nowMs: Long = System.currentTimeMillis()): Int {
+    val cal = Calendar.getInstance().apply { timeInMillis = dayAnchorMsForDateKey(dateKey, nowMs) }
+    return cal.get(Calendar.DAY_OF_WEEK)
+}
+
+fun formatShortDateLabel(dateKey: String, nowMs: Long = System.currentTimeMillis()): String {
+    val todayKey = dateKeyForMs(nowMs)
+    val tomorrowKey = dateKeyOffsetDays(1, nowMs)
+    val yesterdayKey = dateKeyOffsetDays(-1, nowMs)
+    val anchorMs = dayAnchorMsForDateKey(dateKey, nowMs)
+    val ddd = SimpleDateFormat("EEE d", Locale.getDefault()).format(Date(anchorMs))
+    return when (dateKey) {
+        todayKey -> "Today · $ddd"
+        tomorrowKey -> "Tmrw · $ddd"
+        yesterdayKey -> "Yest · $ddd"
+        else -> ddd
+    }
+}
+
 fun formatClock(epochMs: Long, use24Hour: Boolean = false): String {
     val pattern = if (use24Hour) "HH:mm" else "h:mm a"
     return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(epochMs))
@@ -417,7 +463,10 @@ fun formatSlotWindow(
     refNowMs: Long = System.currentTimeMillis()
 ): String {
     if (startMs <= 0L || endMs <= 0L) return "Due ${formatClock(endMs, use24Hour)}"
-    val prefix = if (!isSameDay(startMs, refNowMs)) "Tomorrow · " else ""
+    val prefix = if (!isSameDay(startMs, refNowMs)) {
+        val dayStr = SimpleDateFormat("EEE", Locale.getDefault()).format(Date(startMs))
+        "$dayStr · "
+    } else ""
     return "$prefix${formatClock(startMs, use24Hour)} – ${formatClock(endMs, use24Hour)}"
 }
 
@@ -519,16 +568,30 @@ fun assignBossTimeSlots(
     considerateBreaks: Boolean = true,
     keepSameDay: Boolean = false,
     prepLeadMinutes: Int = 5,
+    targetDateKey: String = "",
     random: Random = Random.Default
 ): List<TaskItem> {
-    val openToday = tasks.filter { !it.isDone && it.bucket == "TODAY" }
-    val others = tasks.filter { it.isDone || it.bucket != "TODAY" }
+    val todayKey = dateKeyForMs(nowMs)
+    val resolvedTargetKey = targetDateKey.ifBlank { todayKey }
+    val isFutureTargetDay = resolvedTargetKey > todayKey
+    val effectiveNowMs = if (isFutureTargetDay) {
+        maxOf(nowMs, dayAnchorMsForDateKey(resolvedTargetKey, nowMs))
+    } else {
+        nowMs
+    }
+
+    val openToday = tasks.filter {
+        !it.isDone && it.bucket == "TODAY" && it.dateKey.ifBlank { resolvedTargetKey } == resolvedTargetKey
+    }
+    val others = tasks.filterNot {
+        !it.isDone && it.bucket == "TODAY" && it.dateKey.ifBlank { resolvedTargetKey } == resolvedTargetKey
+    }
     if (openToday.isEmpty()) return tasks
 
     val orderedToday = buildConsiderateOrder(openToday, shuffleOrder, preserveActiveId, random)
 
     if (!considerateBreaks) {
-        var cursorMs = nowMs
+        var cursorMs = effectiveNowMs
         val scheduled = orderedToday.mapIndexed { idx, t ->
             val durMs = t.estMinutes.coerceIn(5, 180) * 60_000L
             val startMs = cursorMs
@@ -539,14 +602,15 @@ fun assignBossTimeSlots(
                 deadlineAtMs = endMs,
                 breakBeforeMin = if (idx > 0) 5 else 0,
                 breakReason = if (idx > 0) "🌿 5m Transition" else "",
-                isActive = (idx == 0)
+                isActive = (!isFutureTargetDay && idx == 0),
+                dateKey = resolvedTargetKey
             )
         }
         return scheduled + others
     }
 
     val dayBase = Calendar.getInstance().apply {
-        timeInMillis = nowMs
+        timeInMillis = effectiveNowMs
         set(Calendar.SECOND, 0)
         set(Calendar.MILLISECOND, 0)
     }
@@ -561,24 +625,25 @@ fun assignBossTimeSlots(
     }.timeInMillis
     val todayShiftEndMs = todayShiftStartMs + shiftSpanMs
 
-    val shiftMovedToTomorrow = !keepSameDay && useJobShift && (nowMs >= todayShiftEndMs - 25L * 60_000L)
+    val shiftMovedToTomorrow = !isFutureTargetDay && !keepSameDay && useJobShift && (effectiveNowMs >= todayShiftEndMs - 25L * 60_000L)
     var activeShiftStartMs = if (shiftMovedToTomorrow) todayShiftStartMs + 24L * 3_600_000L else todayShiftStartMs
     var activeShiftEndMs = activeShiftStartMs + shiftSpanMs
 
-    val morningWarmupMin = if (useJobShift && !keepSameDay) random.nextInt(5, 16) else 0
-    val nextCleanMinMs = if (nowMs > dayBase.timeInMillis) dayBase.timeInMillis + 60_000L else dayBase.timeInMillis
-    val leadMin = if (keepSameDay || preserveActiveId != null) 0 else prepLeadMinutes.coerceAtLeast(0)
+    val morningWarmupMin = if (useJobShift && (!keepSameDay || isFutureTargetDay)) random.nextInt(5, 16) else 0
+    val nextCleanMinMs = if (effectiveNowMs > dayBase.timeInMillis) dayBase.timeInMillis + 60_000L else dayBase.timeInMillis
+    val leadMin = if (keepSameDay || isFutureTargetDay || preserveActiveId != null) 0 else prepLeadMinutes.coerceAtLeast(0)
     val earliestStartMs = if (leadMin > 0) {
-        maxOf(nowMs, nextCleanMinMs + leadMin * 60_000L)
+        maxOf(effectiveNowMs, nextCleanMinMs + leadMin * 60_000L)
     } else {
-        nowMs
+        effectiveNowMs
     }
     val pinnedFirst = preserveActiveId?.let { id -> orderedToday.firstOrNull { it.id == id } }
     var cursorMs = when {
-        pinnedFirst != null && pinnedFirst.slotStartAtMs in 1L..nowMs && pinnedFirst.deadlineAtMs > nowMs -> {
+        pinnedFirst != null && pinnedFirst.slotStartAtMs in 1L..effectiveNowMs && pinnedFirst.deadlineAtMs > effectiveNowMs -> {
             pinnedFirst.slotStartAtMs
         }
         useJobShift -> maxOf(earliestStartMs, activeShiftStartMs + morningWarmupMin * 60_000L)
+        !useJobShift && isFutureTargetDay -> activeShiftStartMs + random.nextInt(5, 16) * 60_000L
         else -> earliestStartMs
     }
 
@@ -588,7 +653,7 @@ fun assignBossTimeSlots(
     }.timeInMillis
 
     val windDownStartMs = when {
-        keepSameDay -> endOfSameDayMs
+        keepSameDay || isFutureTargetDay -> endOfSameDayMs
         useJobShift -> activeShiftEndMs
         else -> {
             val calSleep = (dayBase.clone() as Calendar).apply {
@@ -596,7 +661,7 @@ fun assignBossTimeSlots(
                 set(Calendar.MINUTE, settings.sleepMinutes % 60)
             }
             var sleepMs = calSleep.timeInMillis
-            if (sleepMs <= nowMs) sleepMs += 24L * 3_600_000L
+            if (sleepMs <= effectiveNowMs) sleepMs += 24L * 3_600_000L
             sleepMs - 30L * 60_000L
         }
     }
@@ -706,7 +771,8 @@ fun assignBossTimeSlots(
                 deadlineAtMs = endMs,
                 breakBeforeMin = breakMin,
                 breakReason = breakReason,
-                isActive = (idx == 0)
+                isActive = (!isFutureTargetDay && idx == 0),
+                dateKey = resolvedTargetKey
             )
         )
     }
@@ -848,7 +914,8 @@ fun rescheduleMissedTaskIntoAvailableSlot(
         "assigned slot"
     }
 
-    val openToday = tasks.filter { !it.isDone && it.bucket == "TODAY" }
+    val targetKey = missed.dateKey.ifBlank { dateKeyForMs(nowMs) }
+    val openToday = tasks.filter { !it.isDone && it.bucket == "TODAY" && it.dateKey.ifBlank { targetKey } == targetKey }
     val othersOpen = openToday.filterNot { it.id == missed.id }.map {
         it.copy(isActive = false, slotStartAtMs = 0L, deadlineAtMs = 0L)
     }
@@ -857,10 +924,11 @@ fun rescheduleMissedTaskIntoAvailableSlot(
         skippedCount = missed.skippedCount + 1,
         isActive = false,
         slotStartAtMs = 0L,
-        deadlineAtMs = 0L
+        deadlineAtMs = 0L,
+        dateKey = targetKey
     )
     val reorderedOpen = othersOpen + updatedMissed
-    val nonOpen = tasks.filter { it.isDone || it.bucket != "TODAY" }
+    val nonOpen = tasks.filterNot { !it.isDone && it.bucket == "TODAY" && it.dateKey.ifBlank { targetKey } == targetKey }
 
     val startAnchor = if (othersOpen.isNotEmpty()) nowMs else nowMs + 5L * 60_000L
     val slotted = assignBossTimeSlots(
@@ -871,6 +939,7 @@ fun rescheduleMissedTaskIntoAvailableSlot(
         preserveActiveId = othersOpen.firstOrNull()?.id,
         considerateBreaks = true,
         keepSameDay = true,
+        targetDateKey = targetKey,
         random = random
     )
 

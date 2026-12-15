@@ -75,10 +75,13 @@ import com.farhan.scheduler.data.ORDERED_WEEK_DAYS
 import com.farhan.scheduler.data.TaskItem
 import com.farhan.scheduler.data.computeBossStatus
 import com.farhan.scheduler.data.computePeriodReport
+import com.farhan.scheduler.data.dateKeyForMs
+import com.farhan.scheduler.data.dateKeyOffsetDays
 import com.farhan.scheduler.data.dayFullLabel
 import com.farhan.scheduler.data.dayShortLabel
 import com.farhan.scheduler.data.formatClock
 import com.farhan.scheduler.data.formatShiftHeader
+import com.farhan.scheduler.data.formatShortDateLabel
 import com.farhan.scheduler.data.formatSlotWindow
 import java.util.Calendar
 import kotlin.math.abs
@@ -163,7 +166,10 @@ fun FarhanSchedulerApp(vm: SchedulerViewModel = viewModel()) {
             }
         },
         bottomBar = {
-            val todayOpenCount = state.tasks.count { it.bucket == "TODAY" && !it.isDone }
+            val todayKey = dateKeyForMs(state.nowMs)
+            val todayOpenCount = state.tasks.count {
+                it.bucket == "TODAY" && (it.dateKey.ifBlank { todayKey }) == todayKey && !it.isDone
+            }
             NavigationBar(containerColor = Color(0xFF0B1120)) {
                 val itemColors = NavigationBarItemDefaults.colors(
                     selectedIconColor = TealAccent,
@@ -252,7 +258,10 @@ fun FarhanSchedulerApp(vm: SchedulerViewModel = viewModel()) {
 
 @Composable
 private fun BossBriefingBanner(state: SchedulerUiState, vm: SchedulerViewModel) {
-    val openToday = state.tasks.filter { it.bucket == "TODAY" && !it.isDone }
+    val todayKey = dateKeyForMs(state.nowMs)
+    val openToday = state.tasks.filter {
+        it.bucket == "TODAY" && (it.dateKey.ifBlank { todayKey }) == todayKey && !it.isDone
+    }
     val target = openToday.firstOrNull { it.isActive } ?: openToday.minByOrNull { it.deadlineAtMs }
     if (target == null) {
         if (state.onTimeDoneToday > 0 || state.lateDoneToday > 0) {
@@ -356,9 +365,12 @@ private fun BossBriefingBanner(state: SchedulerUiState, vm: SchedulerViewModel) 
 
 @Composable
 private fun NowScreen(state: SchedulerUiState, vm: SchedulerViewModel) {
+    val todayKey = dateKeyForMs(state.nowMs)
     val active = state.tasks.firstOrNull { it.isActive && !it.isDone }
     if (active == null) {
-        val nextTask = state.tasks.firstOrNull { it.bucket == "TODAY" && !it.isDone }
+        val nextTask = state.tasks.firstOrNull {
+            it.bucket == "TODAY" && (it.dateKey.ifBlank { todayKey }) == todayKey && !it.isDone
+        }
         Surface(shape = RoundedCornerShape(20.dp), color = CardBg, modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(24.dp),
@@ -560,14 +572,107 @@ private fun PlanScreen(state: SchedulerUiState, vm: SchedulerViewModel) {
         unfocusedBorderColor = Color(0x3394A3B8)
     )
 
+    val todayKey = dateKeyForMs(state.nowMs)
+    val selectedKey = state.selectedPlanDateKey.ifBlank { todayKey }
+    val selectedDayLabel = formatShortDateLabel(selectedKey, state.nowMs)
+    val yesterdayKey = dateKeyOffsetDays(-1, state.nowMs)
+    val startOffset = if (state.tasks.any { it.bucket == "TODAY" && it.dateKey == yesterdayKey }) -1 else 0
+    val dayKeys = (startOffset..6).map { dateKeyOffsetDays(it, state.nowMs) }
+
+    Surface(shape = RoundedCornerShape(18.dp), color = CardBg, modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "📅 Day-Wise Calendar",
+                    color = TextMain,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+                Text(
+                    text = if (selectedKey == todayKey) "Viewing Today" else "Viewing $selectedDayLabel",
+                    color = SkyAccent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                dayKeys.forEach { dayKey ->
+                    val isSelected = dayKey == selectedKey
+                    val openCount = state.tasks.count {
+                        it.bucket == "TODAY" && (it.dateKey.ifBlank { todayKey }) == dayKey && !it.isDone
+                    }
+                    val doneCount = state.tasks.count {
+                        it.bucket == "TODAY" && (it.dateKey.ifBlank { todayKey }) == dayKey && it.isDone
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) TealAccent.copy(alpha = 0.24f) else SoftBg,
+                        modifier = Modifier
+                            .then(
+                                if (isSelected) {
+                                    Modifier.border(1.dp, TealAccent, RoundedCornerShape(12.dp))
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .clickable { vm.selectPlanDate(dayKey) }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = formatShortDateLabel(dayKey, state.nowMs),
+                                color = if (isSelected) TealAccent else if (openCount > 0) TextMain else TextMuted,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = when {
+                                    openCount > 0 -> "$openCount open"
+                                    doneCount > 0 -> "$doneCount done"
+                                    else -> "Free"
+                                },
+                                color = if (openCount > 0) AmberAccent else if (doneCount > 0) GreenAccent else TextMuted,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     Surface(shape = RoundedCornerShape(20.dp), color = CardBg, modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = "Give tasks to your Boss",
-                color = TextMain,
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Give tasks to your Boss",
+                    color = TextMain,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp
+                )
+                Text(
+                    text = "For $selectedDayLabel",
+                    color = TealAccent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
             OutlinedTextField(
                 value = draftTitle,
                 onValueChange = { draftTitle = it },
@@ -631,7 +736,7 @@ private fun PlanScreen(state: SchedulerUiState, vm: SchedulerViewModel) {
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(containerColor = TealAccent, contentColor = Color(0xFF042F2E))
                 ) {
-                    Text("👔 Assign Time Slot", fontWeight = FontWeight.Bold)
+                    Text("👔 Assign to $selectedDayLabel", fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(
                     onClick = {
@@ -647,8 +752,13 @@ private fun PlanScreen(state: SchedulerUiState, vm: SchedulerViewModel) {
         }
     }
 
-    val todayOpen = state.tasks.filter { it.bucket == "TODAY" && !it.isDone }
-    if (todayOpen.isNotEmpty()) {
+    val selectedDayOpen = state.tasks.filter {
+        it.bucket == "TODAY" && (it.dateKey.ifBlank { todayKey }) == selectedKey && !it.isDone
+    }
+    val selectedDayDone = state.tasks.count {
+        it.bucket == "TODAY" && (it.dateKey.ifBlank { todayKey }) == selectedKey && it.isDone
+    }
+    if (selectedDayOpen.isNotEmpty()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -656,13 +766,17 @@ private fun PlanScreen(state: SchedulerUiState, vm: SchedulerViewModel) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Assigned Boss Time Slots (${todayOpen.size})",
+                    text = "$selectedDayLabel Boss Slots (${selectedDayOpen.size})",
                     color = TextMuted,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = formatShiftHeader(state.settings, state.nowMs, state.use24Hour),
+                    text = if (selectedKey == todayKey) {
+                        formatShiftHeader(state.settings, state.nowMs, state.use24Hour)
+                    } else {
+                        "Remembered for $selectedDayLabel ($selectedKey)"
+                    },
                     color = SkyAccent,
                     fontSize = 11.sp
                 )
@@ -671,9 +785,29 @@ private fun PlanScreen(state: SchedulerUiState, vm: SchedulerViewModel) {
                 Text("🎲 Shuffle Slots", color = AmberAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             }
         }
+    } else {
+        Surface(shape = RoundedCornerShape(16.dp), color = CardBg, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "No tasks scheduled for $selectedDayLabel",
+                    color = TextMain,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
+                )
+                Text(
+                    text = if (selectedDayDone > 0) {
+                        "✅ $selectedDayDone completed on $selectedDayLabel. Add more above or import a weekly schedule below."
+                    } else {
+                        "Add tasks above to save them for $selectedDayLabel, or import a weekly schedule below to remember every day."
+                    },
+                    color = TextMuted,
+                    fontSize = 12.sp
+                )
+            }
+        }
     }
 
-    todayOpen.forEachIndexed { idx, t ->
+    selectedDayOpen.forEachIndexed { idx, t ->
         if (idx > 0 && t.breakBeforeMin > 0 && t.breakReason.isNotBlank()) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
@@ -714,7 +848,7 @@ private fun PlanScreen(state: SchedulerUiState, vm: SchedulerViewModel) {
         )
     }
 
-    if (todayOpen.size > 2) {
+    if (selectedDayOpen.size > 2) {
         TextButton(onClick = { vm.moveExtraTasksToLater() }, modifier = Modifier.fillMaxWidth()) {
             Text("Feeling overwhelmed? Move extra tasks to Later", color = TextMuted)
         }
@@ -729,7 +863,7 @@ private fun PlanScreen(state: SchedulerUiState, vm: SchedulerViewModel) {
                     Text(t.title, color = TextMain, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { vm.moveTaskToToday(t.id) }) {
-                            Text("Move to Today", color = TextMain)
+                            Text("Move to $selectedDayLabel", color = TextMain)
                         }
                         TextButton(onClick = { vm.deleteTask(t.id) }) {
                             Text("Remove", color = TextMuted)

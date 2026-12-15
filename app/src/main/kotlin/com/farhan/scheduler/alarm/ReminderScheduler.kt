@@ -15,6 +15,7 @@ import androidx.core.app.NotificationCompat
 import com.farhan.scheduler.MainActivity
 import com.farhan.scheduler.R
 import com.farhan.scheduler.data.TaskItem
+import com.farhan.scheduler.data.dateKeyForMs
 
 object ReminderScheduler {
     const val CHANNEL_HYDRATION = "hydration_channel"
@@ -231,8 +232,12 @@ object ReminderScheduler {
         cancelAlarm(context, REQ_SLOT_START, ACTION_SLOT_START)
 
         val now = System.currentTimeMillis()
+        val todayKey = dateKeyForMs(now)
         val nextUpcoming = tasks
-            .filter { it.bucket == "TODAY" && !it.isDone && it.slotStartAtMs > now + 30_000L }
+            .filter {
+                it.bucket == "TODAY" && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey &&
+                    it.slotStartAtMs > now + 30_000L
+            }
             .minByOrNull { it.slotStartAtMs }
         if (nextUpcoming != null) {
             scheduleAt(
@@ -249,7 +254,10 @@ object ReminderScheduler {
         }
 
         val urgent = tasks
-            .filter { it.bucket == "TODAY" && !it.isDone && it.deadlineAtMs > 0L }
+            .filter {
+                it.bucket == "TODAY" && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey &&
+                    it.deadlineAtMs > 0L
+            }
             .minByOrNull { it.deadlineAtMs } ?: return
 
         val msLeft = urgent.deadlineAtMs - now

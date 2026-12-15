@@ -7,6 +7,7 @@ import android.content.Intent
 import android.text.format.DateFormat
 import com.farhan.scheduler.alarm.ReminderScheduler.BossMood
 import com.farhan.scheduler.data.SchedulerStore
+import com.farhan.scheduler.data.dateKeyForMs
 import com.farhan.scheduler.data.formatClock
 import com.farhan.scheduler.data.formatSlotWindow
 import com.farhan.scheduler.data.pickBossRoast
@@ -65,7 +66,10 @@ class ReminderReceiver : BroadcastReceiver() {
             }
 
             ReminderScheduler.ACTION_MISSED_TASK -> {
-                val open = snap.tasks.firstOrNull { it.bucket == "TODAY" && !it.isDone }
+                val todayKey = dateKeyForMs()
+                val open = snap.tasks.firstOrNull {
+                    it.bucket == "TODAY" && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey
+                }
                 if (open != null) {
                     val now = System.currentTimeMillis()
                     val isOverdue = open.deadlineAtMs in 1..now
@@ -103,8 +107,11 @@ class ReminderReceiver : BroadcastReceiver() {
             }
 
             ReminderScheduler.ACTION_SLOT_START -> {
+                val todayKey = dateKeyForMs()
                 val open = snap.tasks.firstOrNull { it.id == taskId && !it.isDone }
-                    ?: snap.tasks.firstOrNull { it.bucket == "TODAY" && !it.isDone }
+                    ?: snap.tasks.firstOrNull {
+                        it.bucket == "TODAY" && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey
+                    }
                 if (open != null) {
                     val slotWindow = formatSlotWindow(open.slotStartAtMs, open.deadlineAtMs, is24)
                     ReminderScheduler.showBossNotification(
@@ -119,8 +126,11 @@ class ReminderReceiver : BroadcastReceiver() {
             }
 
             ReminderScheduler.ACTION_BOSS_WARNING -> {
+                val todayKey = dateKeyForMs()
                 val open = snap.tasks.firstOrNull { it.id == taskId && !it.isDone }
-                    ?: snap.tasks.firstOrNull { it.bucket == "TODAY" && !it.isDone }
+                    ?: snap.tasks.firstOrNull {
+                        it.bucket == "TODAY" && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey
+                    }
                 if (open != null) {
                     val due = formatClock(if (deadlineMs > 0L) deadlineMs else open.deadlineAtMs, is24)
                     ReminderScheduler.showBossNotification(
@@ -134,8 +144,11 @@ class ReminderReceiver : BroadcastReceiver() {
             }
 
             ReminderScheduler.ACTION_BOSS_OVERDUE -> {
+                val todayKey = dateKeyForMs()
                 val open = snap.tasks.firstOrNull { it.id == taskId && !it.isDone }
-                    ?: snap.tasks.firstOrNull { it.bucket == "TODAY" && !it.isDone }
+                    ?: snap.tasks.firstOrNull {
+                        it.bucket == "TODAY" && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey
+                    }
                 if (open != null) {
                     val now = System.currentTimeMillis()
                     if (!store.isTimerRunning()) {
@@ -181,7 +194,10 @@ class ReminderReceiver : BroadcastReceiver() {
             }
 
             ReminderScheduler.ACTION_SKIP_TASK -> {
-                val targetId = if (taskId > 0L) taskId else snap.tasks.firstOrNull { it.bucket == "TODAY" && !it.isDone }?.id ?: -1L
+                val todayKey = dateKeyForMs()
+                val targetId = if (taskId > 0L) taskId else snap.tasks.firstOrNull {
+                    it.bucket == "TODAY" && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey
+                }?.id ?: -1L
                 if (targetId > 0L) {
                     val res = store.rescheduleMissedTask(targetId, is24)
                     ReminderScheduler.scheduleBossDeadlineAlarms(context, res.tasks)
@@ -200,7 +216,10 @@ class ReminderReceiver : BroadcastReceiver() {
             }
 
             ReminderScheduler.ACTION_COMPLETE_TASK -> {
-                val targetId = if (taskId > 0L) taskId else snap.tasks.firstOrNull { it.bucket == "TODAY" && !it.isDone }?.id ?: -1L
+                val todayKey = dateKeyForMs()
+                val targetId = if (taskId > 0L) taskId else snap.tasks.firstOrNull {
+                    it.bucket == "TODAY" && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey
+                }?.id ?: -1L
                 if (targetId > 0L) {
                     val (updated, _) = store.completeTaskById(targetId)
                     ReminderScheduler.scheduleBossDeadlineAlarms(context, updated)
@@ -210,7 +229,10 @@ class ReminderReceiver : BroadcastReceiver() {
             }
 
             ReminderScheduler.ACTION_EXTEND_TASK -> {
-                val targetId = if (taskId > 0L) taskId else snap.tasks.firstOrNull { it.bucket == "TODAY" && !it.isDone }?.id ?: -1L
+                val todayKey = dateKeyForMs()
+                val targetId = if (taskId > 0L) taskId else snap.tasks.firstOrNull {
+                    it.bucket == "TODAY" && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey
+                }?.id ?: -1L
                 if (targetId > 0L) {
                     val updated = store.extendTaskDeadline(targetId, 15)
                     ReminderScheduler.scheduleBossDeadlineAlarms(context, updated)

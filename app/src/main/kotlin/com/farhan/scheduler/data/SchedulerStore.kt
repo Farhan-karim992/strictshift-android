@@ -99,8 +99,13 @@ class SchedulerStore(context: Context) {
     }
 
     fun saveTasks(tasks: List<TaskItem>) {
+        val today = todayKey()
+        val keepSince = dateKeyOffsetDays(-14)
+        val filtered = tasks.filter { t ->
+            t.bucket != "TODAY" || t.dateKey.ifBlank { today } >= keepSince
+        }
         val arr = JSONArray()
-        for (t in tasks) {
+        for (t in filtered) {
             val obj = JSONObject()
                 .put("id", t.id)
                 .put("title", t.title)
@@ -115,6 +120,7 @@ class SchedulerStore(context: Context) {
                 .put("skippedCount", t.skippedCount)
                 .put("isActive", t.isActive)
                 .put("isDone", t.isDone)
+                .put("dateKey", t.dateKey.ifBlank { today })
             val stepsArr = JSONArray()
             for (st in t.tinySteps) {
                 stepsArr.put(
@@ -454,20 +460,40 @@ class SchedulerStore(context: Context) {
     }
 
     private fun ensureTaskDeadlines(tasks: List<TaskItem>, settings: SchedulerSettings): List<TaskItem> {
-        val needsSlots = tasks.any { !it.isDone && it.bucket == "TODAY" && (it.deadlineAtMs <= 0L || it.slotStartAtMs <= 0L) }
-        val fixed = if (needsSlots) {
-            assignBossTimeSlots(tasks, settings)
+        val today = todayKey()
+        val needsSlots = tasks.any {
+            !it.isDone && it.bucket == "TODAY" && it.dateKey.ifBlank { today } == today &&
+                (it.deadlineAtMs <= 0L || it.slotStartAtMs <= 0L)
+        }
+        var fixed = if (needsSlots) {
+            assignBossTimeSlots(tasks, settings, targetDateKey = today)
         } else {
             tasks
         }
+        val hasTodayOpen = fixed.any { !it.isDone && it.bucket == "TODAY" && it.dateKey == today }
+        val hasTodayActive = fixed.any { !it.isDone && it.bucket == "TODAY" && it.dateKey == today && it.isActive }
+        var changed = needsSlots
+        if (hasTodayOpen && !hasTodayActive) {
+            val firstTodayId = fixed
+                .filter { !it.isDone && it.bucket == "TODAY" && it.dateKey == today }
+                .minByOrNull { if (it.slotStartAtMs > 0L) it.slotStartAtMs else Long.MAX_VALUE }
+                ?.id
+            fixed = fixed.map {
+                if (it.id == firstTodayId) it.copy(isActive = true)
+                else if (it.dateKey != today && it.isActive) it.copy(isActive = false)
+                else it
+            }
+            changed = true
+        }
         val sorted = sortTasksByUrgency(fixed)
-        if (needsSlots) saveTasks(sorted)
+        if (changed) saveTasks(sorted)
         return sorted
     }
 
     private fun parseTasks(jsonStr: String): List<TaskItem> {
         val arr = JSONArray(jsonStr)
         val out = mutableListOf<TaskItem>()
+        val today = todayKey()
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
             val stepsArr = o.optJSONArray("tinySteps") ?: JSONArray()
@@ -476,6 +502,15 @@ class SchedulerStore(context: Context) {
                 val s = stepsArr.getJSONObject(j)
                 steps.add(TinyStep(s.getLong("id"), s.getString("text"), s.optBoolean("done", false)))
             }
+            val startMs = o.optLong("slotStartAtMs", 0L)
+            val dlMs = o.optLong("deadlineAtMs", 0L)
+            val rawDateKey = o.optString("dateKey", "")
+            val resolvedKey = when {
+                rawDateKey.isNotBlank() -> rawDateKey
+                startMs > 0L -> dateKeyForMs(startMs)
+                dlMs > 0L -> dateKeyForMs(dlMs)
+                else -> today
+            }
             out.add(
                 TaskItem(
                     id = o.getLong("id"),
@@ -483,14 +518,15 @@ class SchedulerStore(context: Context) {
                     bucket = o.optString("bucket", "TODAY"),
                     estMinutes = o.optInt("estMinutes", 15),
                     elapsedSeconds = o.optInt("elapsedSeconds", 0),
-                    slotStartAtMs = o.optLong("slotStartAtMs", 0L),
-                    deadlineAtMs = o.optLong("deadlineAtMs", 0L),
+                    slotStartAtMs = startMs,
+                    deadlineAtMs = dlMs,
                     breakBeforeMin = o.optInt("breakBeforeMin", 0),
                     breakReason = o.optString("breakReason", ""),
                     extensionsUsed = o.optInt("extensionsUsed", 0),
                     skippedCount = o.optInt("skippedCount", 0),
                     isActive = o.optBoolean("isActive", false),
                     isDone = o.optBoolean("isDone", false),
+                    dateKey = resolvedKey,
                     tinySteps = steps
                 )
             )
@@ -498,28 +534,34 @@ class SchedulerStore(context: Context) {
         return out
     }
 
-    private fun seedTasks(): List<TaskItem> = listOf(
-        TaskItem(
-            id = 1L,
-            title = "Start 1 small priority task",
-            bucket = "TODAY",
-            estMinutes = 15,
-            isActive = true,
-            tinySteps = defaultTinySteps("Start 1 small priority task")
-        ),
-        TaskItem(
-            id = 2L,
-            title = "Reply to top 2 urgent messages",
-            bucket = "TODAY",
-            estMinutes = 15,
-            tinySteps = defaultTinySteps("Reply to top 2 urgent messages")
-        ),
-        TaskItem(
-            id = 3L,
-            title = "20-min afternoon walk & sunlight",
-            bucket = "TODAY",
-            estMinutes = 20,
-            tinySteps = listOf(TinyStep(1L, "Put on shoes & take water bottle", false))
+    private fun seedTasks(): List<TaskItem> {
+        val today = todayKey()
+        return listOf(
+            TaskItem(
+                id = 1L,
+                title = "Start 1 small priority task",
+                bucket = "TODAY",
+                estMinutes = 15,
+                isActive = true,
+                dateKey = today,
+                tinySteps = defaultTinySteps("Start 1 small priority task")
+            ),
+            TaskItem(
+                id = 2L,
+                title = "Reply to top 2 urgent messages",
+                bucket = "TODAY",
+                estMinutes = 15,
+                dateKey = today,
+                tinySteps = defaultTinySteps("Reply to top 2 urgent messages")
+            ),
+            TaskItem(
+                id = 3L,
+                title = "20-min afternoon walk & sunlight",
+                bucket = "TODAY",
+                estMinutes = 20,
+                dateKey = today,
+                tinySteps = listOf(TinyStep(1L, "Put on shoes & take water bottle", false))
+            )
         )
-    )
+    }
 }

@@ -12,6 +12,8 @@ import com.farhan.scheduler.data.computeBossStatus
 import com.farhan.scheduler.data.computeDeadlineMs
 import com.farhan.scheduler.data.computeHydrationPlan
 import com.farhan.scheduler.data.computePeriodReport
+import com.farhan.scheduler.data.dateKeyForMs
+import com.farhan.scheduler.data.dateKeyOffsetDays
 import com.farhan.scheduler.data.defaultTinySteps
 import com.farhan.scheduler.data.formatClock
 import com.farhan.scheduler.data.isSameDay
@@ -20,6 +22,7 @@ import com.farhan.scheduler.data.pickBossRoast
 import com.farhan.scheduler.data.rescheduleMissedTaskIntoAvailableSlot
 import com.farhan.scheduler.data.sortTasksByUrgency
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -436,5 +439,61 @@ class HydrationPlanTest {
         assertEquals(5, monthly.mostMissed?.failedCount)
         assertEquals("Daily log", monthly.leastMissed?.taskTitle)
         assertEquals(0, monthly.leastMissed?.failedCount)
+    }
+
+    @Test
+    fun dayWiseSchedulingPreservesOtherDaysAndMarksFutureInactive() {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 10)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val baseNow = cal.timeInMillis
+        val todayKey = dateKeyForMs(baseNow)
+        val tomorrowKey = dateKeyOffsetDays(1, baseNow)
+
+        val settings = SchedulerSettings(
+            shiftModeEnabled = true,
+            shiftStartMinutes = 9 * 60,
+            shiftDurationHours = 8
+        )
+
+        // Schedule 1 task for Today
+        val initialToday = listOf(
+            TaskItem(id = 101L, title = "Today audit", bucket = "TODAY", dateKey = todayKey, estMinutes = 30)
+        )
+        val scheduledToday = assignBossTimeSlots(
+            tasks = initialToday,
+            settings = settings,
+            nowMs = baseNow,
+            targetDateKey = todayKey,
+            random = kotlin.random.Random(3)
+        )
+        assertEquals(1, scheduledToday.size)
+        assertEquals(todayKey, scheduledToday[0].dateKey)
+        assertTrue(scheduledToday[0].isActive)
+
+        // Add and schedule a task specifically for Tomorrow: Today's task must remain intact
+        val combined = scheduledToday + listOf(
+            TaskItem(id = 102L, title = "Tomorrow architecture", bucket = "TODAY", dateKey = tomorrowKey, estMinutes = 45)
+        )
+        val afterTomorrowAdded = assignBossTimeSlots(
+            tasks = combined,
+            settings = settings,
+            nowMs = baseNow,
+            targetDateKey = tomorrowKey,
+            random = kotlin.random.Random(5)
+        )
+        val preservedToday = afterTomorrowAdded.first { it.id == 101L }
+        val scheduledTomorrow = afterTomorrowAdded.first { it.id == 102L }
+
+        assertEquals(todayKey, preservedToday.dateKey)
+        assertEquals(scheduledToday[0].slotStartAtMs, preservedToday.slotStartAtMs)
+        assertTrue(preservedToday.isActive)
+
+        assertEquals(tomorrowKey, scheduledTomorrow.dateKey)
+        assertEquals(tomorrowKey, dateKeyForMs(scheduledTomorrow.slotStartAtMs))
+        assertFalse("Future day task should not steal active Today focus", scheduledTomorrow.isActive)
     }
 }

@@ -24,9 +24,14 @@ import com.farhan.scheduler.data.assignBossTimeSlots
 import com.farhan.scheduler.data.buildRoadmapTinySteps
 import com.farhan.scheduler.data.computeDeadlineMs
 import com.farhan.scheduler.data.computeHydrationPlan
+import com.farhan.scheduler.data.dateKeyForMs
+import com.farhan.scheduler.data.dateKeyOffsetDays
+import com.farhan.scheduler.data.dayAnchorMsForDateKey
 import com.farhan.scheduler.data.dayFullLabel
+import com.farhan.scheduler.data.dayOfWeekForDateKey
 import com.farhan.scheduler.data.defaultTinySteps
 import com.farhan.scheduler.data.formatClock
+import com.farhan.scheduler.data.formatShortDateLabel
 import com.farhan.scheduler.data.parseBatchTaskLines
 import com.farhan.scheduler.data.pickBossRoast
 import com.farhan.scheduler.data.sortTasksByUrgency
@@ -57,6 +62,7 @@ data class SchedulerUiState(
     val lastBossAngryNote: String? = null,
     val weeklySchedule: List<WeeklyScheduleItem> = emptyList(),
     val selectedWeekDay: Int = Calendar.getInstance().get(Calendar.DAY_OF_WEEK),
+    val selectedPlanDateKey: String = dateKeyForMs(),
     val roadmapPlan: RoadmapPlan? = null,
     val roadmapRollFromNow: Boolean = true,
     val taskHistory: List<TaskOutcomeEvent> = emptyList(),
@@ -102,11 +108,15 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshFromDisk(scheduleInitialAlarms: Boolean = false) {
         var snap = store.load()
         val now = System.currentTimeMillis()
+        val todayKey = dateKeyForMs(now)
         val is24 = DateFormat.is24HourFormat(getApplication())
         var angryNote = _ui.value.lastBossAngryNote
 
         val expired = if (!_ui.value.timerRunning) {
-            snap.tasks.firstOrNull { it.bucket == "TODAY" && !it.isDone && it.deadlineAtMs in 1L..now }
+            snap.tasks.firstOrNull {
+                it.bucket == "TODAY" && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey &&
+                    it.deadlineAtMs in 1L..now
+            }
         } else null
         if (expired != null) {
             val res = store.rescheduleMissedTask(expired.id, is24, now)
@@ -116,10 +126,11 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         val todayDow = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
+        val hasTodayTasks = snap.tasks.any { it.bucket == "TODAY" && it.dateKey.ifBlank { todayKey } == todayKey }
         if (snap.weeklySchedule.isNotEmpty() && !store.wasWeeklyAppliedToday()) {
             val todayItems = snap.weeklySchedule.filter { it.dayOfWeek == todayDow }
-            if (todayItems.isNotEmpty()) {
-                val merged = applyWeeklyItemsInternal(snap.tasks, todayItems, snap.settings, now)
+            if (todayItems.isNotEmpty() && !hasTodayTasks) {
+                val merged = applyWeeklyItemsForDateKey(snap.tasks, todayItems, snap.settings, todayKey, now)
                 store.saveTasks(merged)
                 store.markWeeklyAppliedToday()
                 snap = store.load()
@@ -129,7 +140,9 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         val plan = computeHydrationPlan(snap.settings)
-        val active = snap.tasks.firstOrNull { it.isActive && !it.isDone }
+        val active = snap.tasks.firstOrNull {
+            it.isActive && !it.isDone && it.bucket == "TODAY" && it.dateKey.ifBlank { todayKey } == todayKey
+        }
 
         _ui.update { cur ->
             val keepRunning = cur.timerRunning && cur.timerTaskId == active?.id
@@ -169,9 +182,12 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
             val remainingWaterMin = (snap.settings.waterIntervalMin - elapsedMin).coerceAtLeast(1)
             ReminderScheduler.scheduleWaterReminder(ctx, remainingWaterMin)
             ReminderScheduler.scheduleBossDeadlineAlarms(ctx, snap.tasks)
-            val openTask = snap.tasks.firstOrNull { it.bucket == "TODAY" && !it.isDone }
+            val openTask = snap.tasks.firstOrNull {
+                it.bucket == "TODAY" && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey
+            }
             if (openTask != null) {
-                ReminderScheduler.scheduleMissedTaskNudge(ctx, openTask.title, 5)
+                val waitMin = ((openTask.slotStartAtMs - now).coerceAtLeast(0L) / 60_000L).toInt()
+                ReminderScheduler.scheduleMissedTaskNudge(ctx, openTask.title, waitMin + 5)
             }
         }
     }
@@ -189,7 +205,11 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
             }
         } else {
             val now = System.currentTimeMillis()
-            val expired = cur.tasks.firstOrNull { it.bucket == "TODAY" && !it.isDone && it.deadlineAtMs in 1L..now }
+            val todayKey = dateKeyForMs(now)
+            val expired = cur.tasks.firstOrNull {
+                it.bucket == "TODAY" && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey &&
+                    it.deadlineAtMs in 1L..now
+            }
             if (expired != null) {
                 skipTask(expired.id, fromTimeout = true)
             }
@@ -224,6 +244,10 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectTab(tab: AppTab) {
         _ui.update { it.copy(currentTab = tab) }
+    }
+
+    fun selectPlanDate(dateKey: String) {
+        _ui.update { it.copy(selectedPlanDateKey = dateKey) }
     }
 
     fun selectReportPeriod(daysWindow: Int) {
@@ -348,19 +372,28 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
         val extraSec = if (taskId == cur.timerTaskId) cur.timerElapsedSessionSec else 0
         val (updated, onTime) = store.completeTaskById(taskId, extraSec)
         val snap = store.load()
-        val nextOpen = updated.firstOrNull { it.bucket == "TODAY" && !it.isDone }
-        val promoted = if (nextOpen != null && updated.none { it.isActive && !it.isDone }) {
+        val todayKey = dateKeyForMs()
+        val nextOpen = updated.firstOrNull {
+            it.bucket == "TODAY" && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey
+        }
+        val promoted = if (nextOpen != null && updated.none {
+                it.isActive && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey
+            }
+        ) {
             val withNext = updated.map { if (it.id == nextOpen.id) it.copy(isActive = true) else it }
             store.saveTasks(withNext)
             withNext
         } else updated
         ReminderScheduler.scheduleBossDeadlineAlarms(ctx, promoted)
         if (nextOpen != null) {
-            ReminderScheduler.scheduleMissedTaskNudge(ctx, nextOpen.title, 5)
+            val waitMin = ((nextOpen.slotStartAtMs - System.currentTimeMillis()).coerceAtLeast(0L) / 60_000L).toInt()
+            ReminderScheduler.scheduleMissedTaskNudge(ctx, nextOpen.title, waitMin + 5)
         } else {
             ReminderScheduler.cancelMissedTaskNudge(ctx)
         }
-        val activeNext = promoted.firstOrNull { it.isActive && !it.isDone }
+        val activeNext = promoted.firstOrNull {
+            it.isActive && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey
+        }
         val nextTotal = if (activeNext != null) (activeNext.estMinutes * 60).coerceAtLeast(60) else 900
         val nextRem = if (activeNext != null) (nextTotal - activeNext.elapsedSeconds).coerceAtLeast(60) else 900
         val finishedRoadmapDay = nextOpen == null && cur.roadmapPlan != null
@@ -401,8 +434,13 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun focusTask(taskId: Long) {
-        val updated = _ui.value.tasks.map {
-            it.copy(isActive = (it.id == taskId && !it.isDone), bucket = if (it.id == taskId) "TODAY" else it.bucket)
+        val todayKey = dateKeyForMs()
+        val updated = _ui.value.tasks.map { t ->
+            if (t.id == taskId && !t.isDone) {
+                t.copy(isActive = true, bucket = "TODAY", dateKey = todayKey)
+            } else if (t.dateKey.ifBlank { todayKey } == todayKey && t.isActive) {
+                t.copy(isActive = false)
+            } else t
         }
         store.saveTasks(updated)
         val chosen = updated.firstOrNull { it.id == taskId }
@@ -434,7 +472,11 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
     fun assignTasksToBoss(rawInput: String, minutes: Int) {
         val titles = parseBatchTaskLines(rawInput)
         if (titles.isEmpty()) return
-        val baseId = System.currentTimeMillis()
+        val now = System.currentTimeMillis()
+        val todayKey = dateKeyForMs(now)
+        val targetKey = _ui.value.selectedPlanDateKey.ifBlank { todayKey }
+        val isForToday = targetKey == todayKey
+        val baseId = now
         val added = titles.mapIndexed { idx, title ->
             TaskItem(
                 id = baseId + idx,
@@ -443,43 +485,57 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
                 estMinutes = minutes.coerceIn(5, 180),
                 isActive = false,
                 isDone = false,
+                dateKey = targetKey,
                 tinySteps = defaultTinySteps(title)
             )
         }
         val combined = _ui.value.tasks + added
-        val now = System.currentTimeMillis()
-        val runningId = if (_ui.value.timerRunning) _ui.value.timerTaskId else null
-        val startedOpenId = _ui.value.tasks.firstOrNull {
-            it.bucket == "TODAY" && !it.isDone && it.isActive && it.slotStartAtMs in 1L..now && it.deadlineAtMs > now
-        }?.id
+        val runningId = if (isForToday && _ui.value.timerRunning) _ui.value.timerTaskId else null
+        val startedOpenId = if (isForToday) {
+            _ui.value.tasks.firstOrNull {
+                it.bucket == "TODAY" && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey &&
+                    it.isActive && it.slotStartAtMs in 1L..now && it.deadlineAtMs > now
+            }?.id
+        } else null
         val slotted = assignBossTimeSlots(
             combined,
             _ui.value.settings,
             nowMs = now,
             shuffleOrder = titles.size > 1,
-            preserveActiveId = runningId ?: startedOpenId
+            preserveActiveId = runningId ?: startedOpenId,
+            targetDateKey = targetKey
         )
         store.saveTasks(slotted)
         val ctx = getApplication<Application>()
-        ReminderScheduler.scheduleBossDeadlineAlarms(ctx, slotted)
-        slotted.firstOrNull { it.bucket == "TODAY" && !it.isDone }?.let { first ->
-            val waitMin = ((first.slotStartAtMs - now).coerceAtLeast(0L) / 60_000L).toInt()
-            ReminderScheduler.scheduleMissedTaskNudge(ctx, first.title, waitMin + 5)
+        if (isForToday) {
+            ReminderScheduler.scheduleBossDeadlineAlarms(ctx, slotted)
+            slotted.firstOrNull {
+                it.bucket == "TODAY" && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey
+            }?.let { first ->
+                val waitMin = ((first.slotStartAtMs - now).coerceAtLeast(0L) / 60_000L).toInt()
+                ReminderScheduler.scheduleMissedTaskNudge(ctx, first.title, waitMin + 5)
+            }
         }
-        val active = slotted.firstOrNull { it.isActive && !it.isDone }
-        val activeTotal = ((active?.estMinutes ?: 15) * 60).coerceAtLeast(60)
-        val activeRem = (activeTotal - (active?.elapsedSeconds ?: 0)).coerceAtLeast(60)
-        val startClock = active?.takeIf { it.slotStartAtMs > now }?.let {
+        val activeToday = slotted.firstOrNull {
+            it.isActive && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey
+        }
+        val firstAdded = slotted.firstOrNull { it.id == added.first().id }
+        val activeTotal = ((activeToday?.estMinutes ?: 15) * 60).coerceAtLeast(60)
+        val activeRem = (activeTotal - (activeToday?.elapsedSeconds ?: 0)).coerceAtLeast(60)
+        val startClock = firstAdded?.takeIf { it.slotStartAtMs > now }?.let {
             formatClock(it.slotStartAtMs, _ui.value.use24Hour)
         }
+        val dayLabel = formatShortDateLabel(targetKey, now)
         _ui.update { cur ->
-            val keepRunning = cur.timerRunning && cur.timerTaskId == active?.id
+            val keepRunning = cur.timerRunning && cur.timerTaskId == activeToday?.id
             cur.copy(
                 tasks = slotted,
-                timerTaskId = active?.id,
+                timerTaskId = activeToday?.id,
                 timerTotalSec = if (keepRunning) cur.timerTotalSec else activeTotal,
                 timerRemainingSec = if (keepRunning) cur.timerRemainingSec else activeRem,
                 toastMessage = when {
+                    !isForToday && startClock != null -> "Saved for $dayLabel ($startClock)"
+                    !isForToday -> "Saved ${titles.size} task(s) for $dayLabel!"
                     titles.size == 1 && startClock != null -> "Boss scheduled it for $startClock (5m prep)!"
                     titles.size == 1 -> "Boss assigned time slot!"
                     startClock != null -> "Boss assigned ${titles.size} slots starting at $startClock!"
@@ -490,17 +546,24 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun rescheduleBossDay() {
-        val runningId = if (_ui.value.timerRunning) _ui.value.timerTaskId else null
+        val now = System.currentTimeMillis()
+        val todayKey = dateKeyForMs(now)
+        val targetKey = _ui.value.selectedPlanDateKey.ifBlank { todayKey }
+        val runningId = if (targetKey == todayKey && _ui.value.timerRunning) _ui.value.timerTaskId else null
         val slotted = assignBossTimeSlots(
             _ui.value.tasks,
             _ui.value.settings,
+            nowMs = now,
             shuffleOrder = true,
-            preserveActiveId = runningId
+            preserveActiveId = runningId,
+            targetDateKey = targetKey
         )
         store.saveTasks(slotted)
         val ctx = getApplication<Application>()
-        ReminderScheduler.scheduleBossDeadlineAlarms(ctx, slotted)
-        val active = slotted.firstOrNull { it.isActive && !it.isDone }
+        if (targetKey == todayKey) {
+            ReminderScheduler.scheduleBossDeadlineAlarms(ctx, slotted)
+        }
+        val active = slotted.firstOrNull { it.isActive && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey }
         val total = ((active?.estMinutes ?: 15) * 60).coerceAtLeast(60)
         val rem = (total - (active?.elapsedSeconds ?: 0)).coerceAtLeast(60)
         _ui.update {
@@ -509,8 +572,8 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
                 timerTaskId = active?.id,
                 timerTotalSec = total,
                 timerRemainingSec = rem,
-                timerRunning = false,
-                toastMessage = "Boss shuffled slots with healthy breaks!"
+                timerRunning = if (targetKey == todayKey) false else it.timerRunning,
+                toastMessage = "Boss shuffled ${formatShortDateLabel(targetKey, now)} slots!"
             )
         }
     }
@@ -522,16 +585,21 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
             shiftDurationHours = durationHours
         )
         store.saveSettings(updatedSettings)
-        val runningId = if (_ui.value.timerRunning) _ui.value.timerTaskId else null
+        val now = System.currentTimeMillis()
+        val todayKey = dateKeyForMs(now)
+        val targetKey = _ui.value.selectedPlanDateKey.ifBlank { todayKey }
+        val runningId = if (targetKey == todayKey && _ui.value.timerRunning) _ui.value.timerTaskId else null
         val slotted = assignBossTimeSlots(
             _ui.value.tasks,
             updatedSettings,
+            nowMs = now,
             shuffleOrder = false,
-            preserveActiveId = runningId
+            preserveActiveId = runningId,
+            targetDateKey = targetKey
         )
         store.saveTasks(slotted)
         ReminderScheduler.scheduleBossDeadlineAlarms(getApplication(), slotted)
-        val active = slotted.firstOrNull { it.isActive && !it.isDone }
+        val active = slotted.firstOrNull { it.isActive && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey }
         val total = ((active?.estMinutes ?: 15) * 60).coerceAtLeast(60)
         val rem = (total - (active?.elapsedSeconds ?: 0)).coerceAtLeast(60)
         _ui.update {
@@ -579,13 +647,16 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun moveTaskToToday(taskId: Long) {
+        val now = System.currentTimeMillis()
+        val todayKey = dateKeyForMs(now)
+        val targetKey = _ui.value.selectedPlanDateKey.ifBlank { todayKey }
         val moved = _ui.value.tasks.map {
-            if (it.id == taskId) it.copy(bucket = "TODAY", slotStartAtMs = 0L, deadlineAtMs = 0L) else it
+            if (it.id == taskId) it.copy(bucket = "TODAY", dateKey = targetKey, slotStartAtMs = 0L, deadlineAtMs = 0L) else it
         }
-        val slotted = assignBossTimeSlots(moved, _ui.value.settings)
+        val slotted = assignBossTimeSlots(moved, _ui.value.settings, nowMs = now, targetDateKey = targetKey)
         store.saveTasks(slotted)
         ReminderScheduler.scheduleBossDeadlineAlarms(getApplication(), slotted)
-        _ui.update { it.copy(tasks = slotted, toastMessage = "Boss slotted task into Today!") }
+        _ui.update { it.copy(tasks = slotted, toastMessage = "Slotted into ${formatShortDateLabel(targetKey, now)}!") }
     }
 
     fun deleteTask(taskId: Long) {
@@ -596,17 +667,19 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun moveExtraTasksToLater() {
         val cur = _ui.value.tasks
-        val active = cur.firstOrNull { it.bucket == "TODAY" && !it.isDone && it.isActive }
-            ?: cur.filter { it.bucket == "TODAY" && !it.isDone }.minByOrNull { it.estMinutes }
+        val todayKey = dateKeyForMs()
+        val targetKey = _ui.value.selectedPlanDateKey.ifBlank { todayKey }
+        val active = cur.firstOrNull { it.bucket == "TODAY" && it.dateKey.ifBlank { todayKey } == targetKey && !it.isDone && it.isActive }
+            ?: cur.filter { it.bucket == "TODAY" && it.dateKey.ifBlank { todayKey } == targetKey && !it.isDone }.minByOrNull { it.estMinutes }
         val updated = cur.map { t ->
-            if (t.bucket == "TODAY" && !t.isDone) {
-                if (active != null && t.id == active.id) t.copy(isActive = true)
+            if (t.bucket == "TODAY" && t.dateKey.ifBlank { todayKey } == targetKey && !t.isDone) {
+                if (active != null && t.id == active.id) t.copy(isActive = (targetKey == todayKey))
                 else t.copy(bucket = "LATER", isActive = false)
             } else t
         }
         store.saveTasks(updated)
         refreshFromDisk()
-        _ui.update { it.copy(currentTab = AppTab.NOW, toastMessage = "Cleared Today down to 1 task") }
+        _ui.update { it.copy(currentTab = AppTab.NOW, toastMessage = "Cleared ${formatShortDateLabel(targetKey)} down to 1 task") }
     }
 
     fun logWater() {
@@ -748,19 +821,95 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
             ?: plan.days.firstOrNull()
             ?: return
         val nowMs = System.currentTimeMillis()
+        val todayKey = dateKeyForMs(nowMs)
         val existing = _ui.value.tasks
-        val keptDoneAndLater = existing.filter { it.isDone || it.bucket != "TODAY" }
-        val baseId = System.currentTimeMillis()
+
+        // Pre-populate upcoming days of the week (today + next 6 calendar days) day-wise
+        val scheduledWeekTasks = mutableListOf<TaskItem>()
+        val populatedDateKeys = mutableSetOf<String>()
+        var nextPlanDayNum = day.dayNumber
+        var seqOffset = 0L
+
+        for (offset in 0..6) {
+            val targetKey = dateKeyOffsetDays(offset, nowMs)
+            val dow = dayOfWeekForDateKey(targetKey, nowMs)
+            if (offset > 0 && dow == Calendar.SUNDAY) continue
+            val planDay = plan.days.firstOrNull { it.dayNumber == nextPlanDayNum } ?: break
+            nextPlanDayNum++
+            populatedDateKeys.add(targetKey)
+
+            val dayBlocks = buildRoadmapTasksForDate(
+                blocks = planDay.blocks,
+                settings = _ui.value.settings,
+                targetDateKey = targetKey,
+                nowMs = nowMs,
+                isToday = (offset == 0),
+                rollFromNow = (offset == 0 && rollFromNow),
+                baseId = nowMs + seqOffset
+            )
+            seqOffset += 200L
+            scheduledWeekTasks.addAll(dayBlocks)
+        }
+
+        val preservedOtherDays = existing.filter { t ->
+            t.isDone || t.bucket != "TODAY" || (t.dateKey.ifBlank { todayKey } !in populatedDateKeys)
+        }
+        val updatedTasks = scheduledWeekTasks + preservedOtherDays
+        store.saveTasks(updatedTasks)
+        store.markWeeklyAppliedToday()
+        val ctx = getApplication<Application>()
+        ReminderScheduler.scheduleBossDeadlineAlarms(ctx, updatedTasks)
+        val firstOpen = updatedTasks.firstOrNull {
+            it.bucket == "TODAY" && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey
+        }
+        if (firstOpen != null) {
+            val waitMin = ((firstOpen.slotStartAtMs - nowMs).coerceAtLeast(0L) / 60_000L).toInt()
+            ReminderScheduler.scheduleMissedTaskNudge(ctx, firstOpen.title, waitMin + 5)
+        }
+        val active = updatedTasks.firstOrNull {
+            it.isActive && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey
+        }
+        val total = ((active?.estMinutes ?: 15) * 60).coerceAtLeast(60)
+        val dontBanner = day.dontRule.takeIf { it.isNotBlank() }?.let {
+            "📋 ${day.title}\n🚫 Boss Rule: $it"
+        }
+
+        _ui.update {
+            it.copy(
+                roadmapPlan = plan.copy(currentDayNumber = day.dayNumber),
+                roadmapRollFromNow = rollFromNow,
+                selectedPlanDateKey = todayKey,
+                tasks = updatedTasks,
+                timerRunning = false,
+                timerTaskId = active?.id,
+                timerTotalSec = total,
+                timerRemainingSec = total,
+                lastBossAngryNote = dontBanner,
+                toastMessage = "Loaded ${day.title} & saved ${populatedDateKeys.size}-day schedule!"
+            )
+        }
+    }
+
+    private fun buildRoadmapTasksForDate(
+        blocks: List<com.farhan.scheduler.data.RoadmapBlock>,
+        settings: SchedulerSettings,
+        targetDateKey: String,
+        nowMs: Long,
+        isToday: Boolean,
+        rollFromNow: Boolean,
+        baseId: Long
+    ): List<TaskItem> {
+        val anchorDayMs = if (isToday) nowMs else dayAnchorMsForDateKey(targetDateKey, nowMs)
         val calBase = Calendar.getInstance().apply {
-            timeInMillis = nowMs
+            timeInMillis = anchorDayMs
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
 
-        val scheduledDayTasks = if (!rollFromNow && day.blocks.any { it.preferredStartMin != null }) {
+        if (!rollFromNow && blocks.any { it.preferredStartMin != null }) {
             val timed = mutableListOf<TaskItem>()
             val flex = mutableListOf<TaskItem>()
-            day.blocks.forEachIndexed { idx, blk ->
+            blocks.forEachIndexed { idx, blk ->
                 val pMin = blk.preferredStartMin
                 val steps = buildRoadmapTinySteps(blk.title, blk.tinySteps)
                 if (pMin != null) {
@@ -769,15 +918,16 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
                         set(Calendar.MINUTE, pMin % 60)
                     }.timeInMillis
                     val endMs = startMs + blk.estMinutes * 60_000L
-                    if (endMs > nowMs + 5 * 60_000L) {
+                    if (!isToday || endMs > nowMs + 5 * 60_000L) {
                         timed.add(
                             TaskItem(
                                 id = baseId + idx,
                                 title = blk.title,
                                 bucket = "TODAY",
                                 estMinutes = blk.estMinutes,
-                                slotStartAtMs = maxOf(nowMs, startMs),
+                                slotStartAtMs = if (isToday) maxOf(nowMs, startMs) else startMs,
                                 deadlineAtMs = endMs,
+                                dateKey = targetDateKey,
                                 tinySteps = steps
                             )
                         )
@@ -788,6 +938,7 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
                                 title = blk.title,
                                 bucket = "TODAY",
                                 estMinutes = blk.estMinutes,
+                                dateKey = targetDateKey,
                                 tinySteps = steps
                             )
                         )
@@ -799,123 +950,119 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
                             title = blk.title,
                             bucket = "TODAY",
                             estMinutes = blk.estMinutes,
+                            dateKey = targetDateKey,
                             tinySteps = steps
                         )
                     )
                 }
             }
-            val flexStartAnchor = (timed.maxOfOrNull { it.deadlineAtMs } ?: nowMs) + 5 * 60_000L
+            val flexStartAnchor = if (isToday) {
+                (timed.maxOfOrNull { it.deadlineAtMs } ?: nowMs) + 5 * 60_000L
+            } else {
+                (timed.maxOfOrNull { it.deadlineAtMs } ?: anchorDayMs) + 5 * 60_000L
+            }
             val scheduledFlex = if (flex.isNotEmpty()) {
                 assignBossTimeSlots(
                     tasks = flex,
-                    settings = _ui.value.settings,
+                    settings = settings,
                     nowMs = flexStartAnchor,
                     shuffleOrder = false,
                     considerateBreaks = true,
                     keepSameDay = true,
-                    prepLeadMinutes = 0
+                    prepLeadMinutes = 0,
+                    targetDateKey = targetDateKey
                 )
             } else emptyList()
-            (timed + scheduledFlex).sortedBy { it.slotStartAtMs }
-                .mapIndexed { idx, t -> t.copy(isActive = (idx == 0)) }
+            return (timed + scheduledFlex).sortedBy { it.slotStartAtMs }
+                .mapIndexed { idx, t -> t.copy(isActive = (isToday && idx == 0), dateKey = targetDateKey) }
         } else {
-            val raw = day.blocks.mapIndexed { idx, blk ->
+            val raw = blocks.mapIndexed { idx, blk ->
                 TaskItem(
                     id = baseId + idx,
                     title = blk.title,
                     bucket = "TODAY",
                     estMinutes = blk.estMinutes,
+                    dateKey = targetDateKey,
                     tinySteps = buildRoadmapTinySteps(blk.title, blk.tinySteps)
                 )
             }
-            assignBossTimeSlots(
+            return assignBossTimeSlots(
                 tasks = raw,
-                settings = _ui.value.settings,
-                nowMs = nowMs + 5 * 60_000L,
+                settings = settings,
+                nowMs = if (isToday) nowMs + 5 * 60_000L else anchorDayMs,
                 shuffleOrder = false,
                 considerateBreaks = true,
                 keepSameDay = true,
-                prepLeadMinutes = 0
-            )
-        }
-
-        val updatedTasks = scheduledDayTasks + keptDoneAndLater
-        store.saveTasks(updatedTasks)
-        store.markWeeklyAppliedToday()
-        val ctx = getApplication<Application>()
-        ReminderScheduler.scheduleBossDeadlineAlarms(ctx, updatedTasks)
-        val firstOpen = updatedTasks.firstOrNull { it.bucket == "TODAY" && !it.isDone }
-        if (firstOpen != null) {
-            val waitMin = ((firstOpen.slotStartAtMs - nowMs).coerceAtLeast(0L) / 60_000L).toInt()
-            ReminderScheduler.scheduleMissedTaskNudge(ctx, firstOpen.title, waitMin + 5)
-        }
-        val active = updatedTasks.firstOrNull { it.isActive && !it.isDone }
-        val total = ((active?.estMinutes ?: 15) * 60).coerceAtLeast(60)
-        val dontBanner = day.dontRule.takeIf { it.isNotBlank() }?.let {
-            "📋 ${day.title}\n🚫 Boss Rule: $it"
-        }
-
-        _ui.update {
-            it.copy(
-                roadmapPlan = plan.copy(currentDayNumber = day.dayNumber),
-                roadmapRollFromNow = rollFromNow,
-                tasks = updatedTasks,
-                timerRunning = false,
-                timerTaskId = active?.id,
-                timerTotalSec = total,
-                timerRemainingSec = total,
-                lastBossAngryNote = dontBanner,
-                toastMessage = "Loaded ${day.title} (${scheduledDayTasks.size} blocks, 5m prep)!"
+                prepLeadMinutes = 0,
+                targetDateKey = targetDateKey
             )
         }
     }
 
     private fun applyImportedWeeklySchedule(items: List<WeeklyScheduleItem>) {
         store.saveWeeklySchedule(items)
+        val now = System.currentTimeMillis()
+        val todayKey = dateKeyForMs(now)
         val todayDow = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
-        val todayItems = items.filter { it.dayOfWeek == todayDow }
         val daysCount = items.map { it.dayOfWeek }.distinct().size
-        val displayDay = if (todayItems.isNotEmpty()) todayDow else {
+        val displayDay = if (items.any { it.dayOfWeek == todayDow }) todayDow else {
             ORDERED_WEEK_DAYS.firstOrNull { d -> items.any { it.dayOfWeek == d } } ?: todayDow
         }
 
-        if (todayItems.isNotEmpty()) {
-            val updatedTasks = applyWeeklyItemsInternal(
-                existing = _ui.value.tasks,
-                dayItems = todayItems,
-                settings = _ui.value.settings,
-                nowMs = System.currentTimeMillis()
+        // Persist each day of the upcoming 7-day week day-wise into tasks
+        val generatedByDate = mutableListOf<TaskItem>()
+        val populatedKeys = mutableSetOf<String>()
+        var idCursor = now
+        for (offset in 0..6) {
+            val dateKey = dateKeyOffsetDays(offset, now)
+            val dow = dayOfWeekForDateKey(dateKey, now)
+            val dayItems = items.filter { it.dayOfWeek == dow }
+            if (dayItems.isNotEmpty()) {
+                populatedKeys.add(dateKey)
+                val built = buildWeeklyTasksForDate(
+                    dayItems = dayItems,
+                    settings = _ui.value.settings,
+                    targetDateKey = dateKey,
+                    nowMs = now,
+                    isToday = (offset == 0),
+                    baseId = idCursor
+                )
+                idCursor += 200L
+                generatedByDate.addAll(built)
+            }
+        }
+
+        val preserved = _ui.value.tasks.filter { t ->
+            t.isDone || t.bucket != "TODAY" || (t.dateKey.ifBlank { todayKey } !in populatedKeys)
+        }
+        val updatedTasks = generatedByDate + preserved
+        store.saveTasks(updatedTasks)
+        store.markWeeklyAppliedToday()
+        val ctx = getApplication<Application>()
+        ReminderScheduler.scheduleBossDeadlineAlarms(ctx, updatedTasks)
+        updatedTasks.firstOrNull {
+            it.bucket == "TODAY" && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey
+        }?.let { first ->
+            val waitMin = ((first.slotStartAtMs - now).coerceAtLeast(0L) / 60_000L).toInt()
+            ReminderScheduler.scheduleMissedTaskNudge(ctx, first.title, waitMin + 5)
+        }
+        val active = updatedTasks.firstOrNull {
+            it.isActive && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey
+        }
+        val total = ((active?.estMinutes ?: 15) * 60).coerceAtLeast(60)
+        _ui.update {
+            it.copy(
+                weeklySchedule = items,
+                selectedWeekDay = displayDay,
+                selectedPlanDateKey = todayKey,
+                tasks = updatedTasks,
+                timerRunning = false,
+                timerTaskId = active?.id,
+                timerTotalSec = total,
+                timerRemainingSec = total,
+                lastBossAngryNote = null,
+                toastMessage = "Remembered ${items.size} tasks across $daysCount week day(s)!"
             )
-            store.saveTasks(updatedTasks)
-            store.markWeeklyAppliedToday()
-            val ctx = getApplication<Application>()
-            ReminderScheduler.scheduleBossDeadlineAlarms(ctx, updatedTasks)
-            updatedTasks.firstOrNull { it.bucket == "TODAY" && !it.isDone }?.let { first ->
-                ReminderScheduler.scheduleMissedTaskNudge(ctx, first.title, 5)
-            }
-            val active = updatedTasks.firstOrNull { it.isActive && !it.isDone }
-            val total = ((active?.estMinutes ?: 15) * 60).coerceAtLeast(60)
-            _ui.update {
-                it.copy(
-                    weeklySchedule = items,
-                    selectedWeekDay = displayDay,
-                    tasks = updatedTasks,
-                    timerRunning = false,
-                    timerTaskId = active?.id,
-                    timerTotalSec = total,
-                    timerRemainingSec = total,
-                    lastBossAngryNote = null,
-                    toastMessage = "Loaded ${items.size} tasks ($daysCount days) & updated Today!"
-                )
-            }
-        } else {
-            _ui.update {
-                it.copy(
-                    weeklySchedule = items,
-                    selectedWeekDay = displayDay,
-                    toastMessage = "Saved ${items.size} weekly tasks ($daysCount days). Tap Load to run ${dayFullLabel(displayDay)}!"
-                )
-            }
         }
     }
 
@@ -925,44 +1072,78 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update { it.copy(toastMessage = "No tasks found for ${dayFullLabel(dayOfWeek)}") }
             return
         }
-        val updatedTasks = applyWeeklyItemsInternal(
+        val now = System.currentTimeMillis()
+        val todayKey = dateKeyForMs(now)
+        val targetKey = _ui.value.selectedPlanDateKey.ifBlank { todayKey }
+        val updatedTasks = applyWeeklyItemsForDateKey(
             existing = _ui.value.tasks,
             dayItems = dayItems,
             settings = _ui.value.settings,
-            nowMs = System.currentTimeMillis()
+            targetDateKey = targetKey,
+            nowMs = now
         )
         store.saveTasks(updatedTasks)
         store.markWeeklyAppliedToday()
         val ctx = getApplication<Application>()
-        ReminderScheduler.scheduleBossDeadlineAlarms(ctx, updatedTasks)
-        updatedTasks.firstOrNull { it.bucket == "TODAY" && !it.isDone }?.let { first ->
-            ReminderScheduler.scheduleMissedTaskNudge(ctx, first.title, 5)
+        if (targetKey == todayKey) {
+            ReminderScheduler.scheduleBossDeadlineAlarms(ctx, updatedTasks)
+            updatedTasks.firstOrNull {
+                it.bucket == "TODAY" && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey
+            }?.let { first ->
+                val waitMin = ((first.slotStartAtMs - now).coerceAtLeast(0L) / 60_000L).toInt()
+                ReminderScheduler.scheduleMissedTaskNudge(ctx, first.title, waitMin + 5)
+            }
         }
-        val active = updatedTasks.firstOrNull { it.isActive && !it.isDone }
+        val active = updatedTasks.firstOrNull {
+            it.isActive && !it.isDone && it.dateKey.ifBlank { todayKey } == todayKey
+        }
         val total = ((active?.estMinutes ?: 15) * 60).coerceAtLeast(60)
         _ui.update {
             it.copy(
                 tasks = updatedTasks,
-                timerRunning = false,
+                timerRunning = if (targetKey == todayKey) false else it.timerRunning,
                 timerTaskId = active?.id,
                 timerTotalSec = total,
                 timerRemainingSec = total,
                 lastBossAngryNote = null,
-                toastMessage = "Updated Boss slots from ${dayFullLabel(dayOfWeek)} (${dayItems.size} tasks)!"
+                toastMessage = "Updated ${formatShortDateLabel(targetKey, now)} (${dayItems.size} tasks)!"
             )
         }
     }
 
-    private fun applyWeeklyItemsInternal(
+    private fun applyWeeklyItemsForDateKey(
         existing: List<TaskItem>,
         dayItems: List<WeeklyScheduleItem>,
         settings: SchedulerSettings,
+        targetDateKey: String,
         nowMs: Long
     ): List<TaskItem> {
-        val baseId = System.currentTimeMillis()
-        val keptDoneAndLater = existing.filter { it.isDone || it.bucket != "TODAY" }
+        val todayKey = dateKeyForMs(nowMs)
+        val kept = existing.filter {
+            it.isDone || it.bucket != "TODAY" || it.dateKey.ifBlank { todayKey } != targetDateKey
+        }
+        val built = buildWeeklyTasksForDate(
+            dayItems = dayItems,
+            settings = settings,
+            targetDateKey = targetDateKey,
+            nowMs = nowMs,
+            isToday = (targetDateKey == todayKey),
+            baseId = System.currentTimeMillis()
+        )
+        return built + kept
+    }
+
+    private fun buildWeeklyTasksForDate(
+        dayItems: List<WeeklyScheduleItem>,
+        settings: SchedulerSettings,
+        targetDateKey: String,
+        nowMs: Long,
+        isToday: Boolean,
+        baseId: Long
+    ): List<TaskItem> {
+        val anchorMs = if (isToday) nowMs else dayAnchorMsForDateKey(targetDateKey, nowMs)
         val calBase = Calendar.getInstance().apply {
-            timeInMillis = nowMs
+            timeInMillis = anchorMs
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
@@ -979,15 +1160,16 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val startMs = startCal.timeInMillis
                 val endMs = startMs + w.estMinutes * 60_000L
-                if (endMs > nowMs + 5 * 60_000L) {
+                if (!isToday || endMs > nowMs + 5 * 60_000L) {
                     timedItems.add(
                         TaskItem(
                             id = baseId + idx,
                             title = w.title,
                             bucket = "TODAY",
                             estMinutes = w.estMinutes,
-                            slotStartAtMs = maxOf(nowMs, startMs),
+                            slotStartAtMs = if (isToday) maxOf(nowMs, startMs) else startMs,
                             deadlineAtMs = endMs,
+                            dateKey = targetDateKey,
                             tinySteps = defaultTinySteps(w.title)
                         )
                     )
@@ -998,6 +1180,7 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
                             title = w.title,
                             bucket = "TODAY",
                             estMinutes = w.estMinutes,
+                            dateKey = targetDateKey,
                             tinySteps = defaultTinySteps(w.title)
                         )
                     )
@@ -1009,26 +1192,29 @@ class SchedulerViewModel(app: Application) : AndroidViewModel(app) {
                         title = w.title,
                         bucket = "TODAY",
                         estMinutes = w.estMinutes,
+                        dateKey = targetDateKey,
                         tinySteps = defaultTinySteps(w.title)
                     )
                 )
             }
         }
 
+        val flexStart = (timedItems.maxOfOrNull { it.deadlineAtMs } ?: anchorMs) + if (isToday) 5 * 60_000L else 0L
         val scheduledFlex = if (flexItems.isNotEmpty()) {
             assignBossTimeSlots(
                 tasks = flexItems,
                 settings = settings,
-                nowMs = nowMs,
+                nowMs = flexStart,
                 shuffleOrder = false,
                 considerateBreaks = true,
-                keepSameDay = true
+                keepSameDay = true,
+                prepLeadMinutes = 0,
+                targetDateKey = targetDateKey
             )
         } else emptyList()
 
-        val allToday = (timedItems + scheduledFlex).sortedBy { it.slotStartAtMs }
-            .mapIndexed { idx, t -> t.copy(isActive = (idx == 0)) }
-        return allToday + keptDoneAndLater
+        return (timedItems + scheduledFlex).sortedBy { it.slotStartAtMs }
+            .mapIndexed { idx, t -> t.copy(isActive = (isToday && idx == 0), dateKey = targetDateKey) }
     }
 
     fun toggleHarshBossMode() {
