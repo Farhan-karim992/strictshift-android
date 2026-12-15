@@ -424,6 +424,7 @@ fun assignBossTimeSlots(
     }
 
     val totalWorkMin = orderedToday.sumOf { it.estMinutes.coerceIn(5, 180) }
+    val tightSameDay = keepSameDay && (((endOfSameDayMs - cursorMs) / 60_000L).toInt() < totalWorkMin + orderedToday.size * 18)
     val remainingWindowMin = ((activeShiftEndMs - cursorMs) / 60_000L).toInt().coerceAtLeast(60)
     val pacingCapMin = if (useJobShift && orderedToday.size > 1) {
         val availableSlack = (remainingWindowMin - totalWorkMin - 65).coerceAtLeast(15)
@@ -444,6 +445,7 @@ fun assignBossTimeSlots(
         if (idx > 0) {
             val prev = scheduledToday.last()
             val (baseMin, baseReason) = when {
+                tightSameDay -> 5 to "🌿 5m Quick Reset — sip water"
                 cumulativeWorkMin >= 45 || prev.estMinutes >= 35 -> {
                     cumulativeWorkMin = 0
                     val lo = maxOf(14, pacingCapMin / 2)
@@ -465,12 +467,14 @@ fun assignBossTimeSlots(
             breakReason = baseReason
             var candidateStart = cursorMs + breakMin * 60_000L
 
-            val mealShift = mealWindowEndIfOverlaps(candidateStart, candidateStart + durMs, includeAfternoonTea = useJobShift)
-            if (mealShift != null) {
-                val (afterMealMs, mealLabel) = mealShift
-                breakMin = ((afterMealMs - cursorMs) / 60_000L).toInt().coerceAtLeast(breakMin)
-                candidateStart = afterMealMs
-                breakReason = mealLabel
+            if (!tightSameDay) {
+                val mealShift = mealWindowEndIfOverlaps(candidateStart, candidateStart + durMs, includeAfternoonTea = useJobShift)
+                if (mealShift != null) {
+                    val (afterMealMs, mealLabel) = mealShift
+                    breakMin = ((afterMealMs - cursorMs) / 60_000L).toInt().coerceAtLeast(breakMin)
+                    candidateStart = afterMealMs
+                    breakReason = mealLabel
+                }
             }
 
             if (!keepSameDay && candidateStart + durMs > windDownStartMs && candidateStart < nextMorningStartMs) {
@@ -484,8 +488,8 @@ fun assignBossTimeSlots(
                 cumulativeWorkMin = 0
                 activeShiftStartMs = nextMorningStartMs
                 activeShiftEndMs = activeShiftStartMs + shiftSpanMs
-            } else if (keepSameDay && candidateStart + durMs > endOfSameDayMs) {
-                candidateStart = maxOf(nowMs, endOfSameDayMs - durMs)
+            } else if (keepSameDay && candidateStart > endOfSameDayMs) {
+                candidateStart = maxOf(cursorMs, endOfSameDayMs - 5 * 60_000L)
                 breakMin = ((candidateStart - cursorMs) / 60_000L).toInt().coerceAtLeast(0)
             }
             cursorMs = candidateStart
@@ -499,8 +503,8 @@ fun assignBossTimeSlots(
                 activeShiftStartMs = nextMorningStartMs
                 activeShiftEndMs = activeShiftStartMs + shiftSpanMs
             }
-        } else if (keepSameDay && cursorMs + durMs > endOfSameDayMs) {
-            cursorMs = maxOf(nowMs, endOfSameDayMs - durMs)
+        } else if (keepSameDay && cursorMs > endOfSameDayMs) {
+            cursorMs = endOfSameDayMs - 5 * 60_000L
         }
 
         val startMs = cursorMs
